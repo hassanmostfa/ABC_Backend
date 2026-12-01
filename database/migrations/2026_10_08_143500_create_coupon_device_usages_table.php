@@ -16,7 +16,7 @@ return new class extends Migration
             $table->foreignId('coupon_id')->constrained('coupons')->cascadeOnDelete();
             $table->foreignId('customer_id')->nullable()->constrained('customers')->nullOnDelete();
             $table->foreignId('order_id')->nullable()->constrained('orders')->nullOnDelete();
-            $table->string('device_id', 128);
+            $table->string('device_id', 128)->nullable();
             // coupon:{id} for a shared code, or "welcome" so one device can redeem only one welcome coupon.
             $table->string('device_scope', 64);
             $table->timestamps();

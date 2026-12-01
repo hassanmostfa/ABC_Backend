@@ -1150,7 +1150,7 @@ class OrderService
                 'order_items' => $orderItemsData,
             ],
             $deviceId,
-            in_array($source, ['app', 'web'], true)
+            false
         );
 
         return [

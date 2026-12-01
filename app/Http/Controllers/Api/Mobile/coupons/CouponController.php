@@ -33,7 +33,7 @@ class CouponController extends BaseApiController
             $orderAmount !== null ? (float) $orderAmount : null,
             ['variant_ids' => $variantIds],
             $deviceId,
-            true
+            false
         );
 
         if (!$result['success']) {
