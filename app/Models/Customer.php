@@ -24,6 +24,7 @@ class Customer extends Authenticatable
         'password',
         'is_active',
         'is_completed',
+        'is_credit',
         'points',
         'current_language',
         'device_platform',
@@ -43,6 +44,7 @@ class Customer extends Authenticatable
         'password' => 'hashed',
         'is_active' => 'boolean',
         'is_completed' => 'boolean',
+        'is_credit' => 'boolean',
         'points' => 'integer',
         'referral_rewarded_at' => 'datetime',
     ];

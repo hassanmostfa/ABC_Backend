@@ -106,6 +106,7 @@ class CustomerController extends BaseApiController
             'customer_code' => 'nullable|string|max:100|unique:customers,customer_code',
             'email' => 'nullable|email|max:255|unique:customers,email',
             'is_active' => 'boolean',
+            'is_credit' => 'boolean',
             'points' => 'integer|min:0',
             'addresses' => 'nullable|array',
             'addresses.*.country_id' => 'required_with:addresses|integer|exists:countries,id',
@@ -188,6 +189,7 @@ class CustomerController extends BaseApiController
             'customer_code' => 'nullable|string|max:100|unique:customers,customer_code,' . $id,
             'email' => 'nullable|email|max:255|unique:customers,email,' . $id,
             'is_active' => 'boolean',
+            'is_credit' => 'boolean',
             'points' => 'integer|min:0',
             'addresses' => 'nullable|array',
             'addresses.*.id' => [

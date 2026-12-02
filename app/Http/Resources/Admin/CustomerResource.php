@@ -37,6 +37,7 @@ class CustomerResource extends JsonResource
             'app_version' => $this->app_version,
             'unread_notifications_count' => $this->getUnreadNotificationsCount($this->id),
             'is_active' => (bool) $this->is_active,
+            'is_credit' => (bool) $this->is_credit,
             'wallet' => $this->whenLoaded('wallet', function () {
                 return [
                     'id' => $this->wallet->id,

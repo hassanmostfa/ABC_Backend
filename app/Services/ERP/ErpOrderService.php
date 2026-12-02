@@ -1411,6 +1411,8 @@ class ErpOrderService
             'EmployeeCode'  => $this->resolveEmployeeCode($order),
             'LPO'           => $this->resolveLpo($order),
             'Notes'         => $this->resolveNotes($order),
+            'PaymentMethodTypeID' => $this->resolvePaymentMethodTypeId($order),
+            'Salesmode'     => $this->resolveSalesMode($order),
             'NetTotal'      => $this->formatErpPrice($amountDue - $taxAmount),
             'GrossTotal'    => $this->formatErpPrice($amountDue),
             'TotalTax'      => $this->formatErpPrice($taxAmount),
@@ -1662,6 +1664,48 @@ class ErpOrderService
         }
 
         return $label . ': ' . $value;
+    }
+
+    public const PAYMENT_METHOD_TYPE_CASH = 2;
+    public const PAYMENT_METHOD_TYPE_ONLINE = 4;
+    public const PAYMENT_METHOD_TYPE_CREDIT = 5;
+
+    public const SALES_MODE_CASH = 1;
+    public const SALES_MODE_CREDIT = 2;
+
+    private function isCreditCustomerOrder(Order $order): bool
+    {
+        if (!$order->relationLoaded('customer')) {
+            $order->load('customer');
+        }
+
+        return (bool) ($order->customer?->is_credit ?? false);
+    }
+
+    /**
+     * ERP PaymentMethodTypeID: 5 credit customer, 4 online link, 2 cash (wallet is treated as cash).
+     */
+    private function resolvePaymentMethodTypeId(Order $order): int
+    {
+        if ($this->isCreditCustomerOrder($order)) {
+            return self::PAYMENT_METHOD_TYPE_CREDIT;
+        }
+
+        if (strtolower(trim((string) ($order->payment_method ?? ''))) === 'online_link') {
+            return self::PAYMENT_METHOD_TYPE_ONLINE;
+        }
+
+        return self::PAYMENT_METHOD_TYPE_CASH;
+    }
+
+    /**
+     * ERP Salesmode: 2 for credit customer, 1 for cash / online.
+     */
+    private function resolveSalesMode(Order $order): int
+    {
+        return $this->isCreditCustomerOrder($order)
+            ? self::SALES_MODE_CREDIT
+            : self::SALES_MODE_CASH;
     }
 
     private function resolvePaymentType(Order $order): string
