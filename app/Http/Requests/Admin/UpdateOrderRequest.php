@@ -63,7 +63,32 @@ class UpdateOrderRequest extends FormRequest
             // Omit both when e.g. only cancelling; if one is sent, the other is required (same as create).
             'delivery_date' => 'nullable|date|required_with:delivery_time',
             'delivery_time' => ['nullable', 'required_with:delivery_date', 'regex:/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
-            'payment_method' => 'sometimes|nullable|in:cash,card,online_link,bank_transfer,wallet',
+            'payment_method' => [
+                'sometimes',
+                'nullable',
+                'in:cash,card,online_link,bank_transfer,wallet,credit',
+                function ($attribute, $value, $fail) {
+                    if ($value !== 'credit') {
+                        return;
+                    }
+                    $customerId = $this->input('customer_id');
+                    if (!$customerId) {
+                        $orderId = $this->route('id');
+                        if ($orderId) {
+                            $order = \App\Models\Order::find($orderId);
+                            $customerId = $order?->customer_id;
+                        }
+                    }
+                    if (!$customerId) {
+                        $fail('Customer ID is required for credit payment.');
+                        return;
+                    }
+                    $customer = Customer::find($customerId);
+                    if (!$customer || !$customer->is_credit) {
+                        $fail('Credit payment is only available for credit customers.');
+                    }
+                },
+            ],
             'used_points' => [
                 'sometimes',
                 'nullable',

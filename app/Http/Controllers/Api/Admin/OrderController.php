@@ -60,7 +60,7 @@ class OrderController extends BaseApiController
         $request->validate([
             'search' => 'nullable|string|max:1000',
             'status' => 'nullable|in:pending,processing,completed,cancelled,refund,rejected',
-            'payment_method' => 'nullable|in:cash,wallet,online_link',
+            'payment_method' => 'nullable|in:cash,wallet,online_link,credit',
             'delivery_type' => 'nullable|in:pickup,delivery',
             'date_from' => 'nullable|date',
             'date_to' => 'nullable|date|after_or_equal:date_from',

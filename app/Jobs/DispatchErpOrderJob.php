@@ -27,7 +27,7 @@ class DispatchErpOrderJob
         $order->loadMissing(['items.variant', 'invoice', 'customer', 'charity']);
 
         try {
-            if (in_array($order->payment_method, ['cash', 'wallet'], true)) {
+            if (in_array($order->payment_method, ['cash', 'wallet', 'credit'], true)) {
                 $erpOrderService->dispatchAfterCashOrWalletOrderCreated($order);
                 return;
             }

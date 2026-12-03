@@ -97,7 +97,7 @@ class OrderService
 
         $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice', 'customerAddress']);
 
-        if (in_array($order->payment_method, ['cash', 'wallet'], true)) {
+        if (in_array($order->payment_method, ['cash', 'wallet', 'credit'], true)) {
             DispatchErpOrderJob::dispatchAfterResponse($order->id);
         }
 
@@ -105,7 +105,7 @@ class OrderService
         if (
             $orderSource === 'call_center'
             && $order->customer_id
-            && in_array($order->payment_method, ['cash', 'wallet'], true)
+            && in_array($order->payment_method, ['cash', 'wallet', 'credit'], true)
         ) {
             SendOrderCreatedNotificationsJob::dispatch($order->id)->afterResponse();
         }
@@ -248,6 +248,16 @@ class OrderService
             $this->walletService->validateBalance($customerId, $amountDue);
         }
 
+        if ($paymentMethod === 'credit') {
+            if (!$customerId) {
+                throw new \Exception('Customer ID is required for credit payment');
+            }
+            $creditCustomer = $this->customerRepository->findById((int) $customerId);
+            if (!$creditCustomer || !$creditCustomer->is_credit) {
+                throw new \Exception('Credit payment is only available for credit customers.');
+            }
+        }
+
         $source = $data['source'] ?? 'call_center';
         $orderData = Arr::except($data, [
             'items',
@@ -280,7 +290,7 @@ class OrderService
             }
         }
 
-        if ($paymentMethod && in_array($paymentMethod, ['cash', 'wallet', 'online_link'])) {
+        if ($paymentMethod && in_array($paymentMethod, ['cash', 'wallet', 'online_link', 'credit'], true)) {
             $orderData['payment_method'] = $paymentMethod;
         }
         if ($paymentGatewaySrc !== null && $paymentGatewaySrc !== '') {
@@ -425,7 +435,7 @@ class OrderService
 
         $invoiceAmounts = $draft->invoiceAmounts;
         $isWalletPayment = ($draft->paymentMethod === 'wallet');
-        $shouldMarkInvoicePaid = $markInvoicePaid || in_array($draft->paymentMethod, ['wallet', 'cash'], true);
+        $shouldMarkInvoicePaid = $markInvoicePaid || in_array($draft->paymentMethod, ['wallet', 'cash', 'credit'], true);
 
         $this->invoiceService->createOrGetInvoice(
             $order->id,
@@ -480,8 +490,19 @@ class OrderService
             // Get payment method from root level
             $paymentMethod = $data['payment_method'] ?? null;
             // Normalize payment method to allowed values for orders table
-            $paymentMethodForOrder = ($paymentMethod && in_array($paymentMethod, ['cash', 'wallet', 'online_link'])) 
-                ? $paymentMethod 
+            if ($paymentMethod === 'credit') {
+                $resolvedCustomerId = (int) ($customerId ?? 0);
+                $creditCustomer = $resolvedCustomerId > 0
+                    ? $this->customerRepository->findById($resolvedCustomerId)
+                    : null;
+                if (!$creditCustomer || !$creditCustomer->is_credit) {
+                    DB::rollBack();
+                    throw new \Exception('Credit payment is only available for credit customers.');
+                }
+            }
+
+            $paymentMethodForOrder = ($paymentMethod && in_array($paymentMethod, ['cash', 'wallet', 'online_link', 'credit'], true))
+                ? $paymentMethod
                 : null;
             
             // Update the order (excluding items, total_amount, offer_ids, and offers)

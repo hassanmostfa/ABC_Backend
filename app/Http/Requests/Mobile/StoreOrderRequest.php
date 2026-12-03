@@ -27,7 +27,21 @@ class StoreOrderRequest extends MobileFormRequest
             'delivery_date' => 'required|date',
             'delivery_time' => ['required', 'regex:/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
             'note' => 'nullable|string|max:1000',
-            'payment_method' => 'nullable|in:cash,card,online_link,bank_transfer,wallet',
+            'payment_method' => [
+                'nullable',
+                'in:cash,card,online_link,bank_transfer,wallet,credit',
+                function ($attribute, $value, $fail) use ($customer, $request) {
+                    if ($value !== 'credit') {
+                        return;
+                    }
+                    if (!$customer || !$customer->is_credit) {
+                        $fail($request->msg(
+                            'Credit payment is only available for credit customers.',
+                            'الدفع الآجل متاح لعملاء الائتمان فقط.'
+                        ));
+                    }
+                },
+            ],
             'src' => 'required_if:payment_method,online_link|nullable|string|in:knet,cc',
             'offer_ids' => 'nullable|array',
             'offer_ids.*' => 'required_with:offer_ids|integer|exists:offers,id',

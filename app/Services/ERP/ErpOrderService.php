@@ -147,7 +147,7 @@ class ErpOrderService
      */
     public function dispatchAfterCashOrWalletOrderCreated(Order $order): void
     {
-        if (!in_array($order->payment_method, ['cash', 'wallet'], true)) {
+        if (!in_array($order->payment_method, ['cash', 'wallet', 'credit'], true)) {
             return;
         }
 
@@ -1370,7 +1370,7 @@ class ErpOrderService
             return ['eligible' => false, 'message' => 'Order was already sent to ERP.'];
         }
 
-        if (!in_array($order->payment_method, ['cash', 'wallet', 'online_link'], true)) {
+        if (!in_array($order->payment_method, ['cash', 'wallet', 'online_link', 'credit'], true)) {
             return ['eligible' => false, 'message' => 'Order payment method is not supported for ERP.'];
         }
 
@@ -1675,6 +1675,10 @@ class ErpOrderService
 
     private function isCreditCustomerOrder(Order $order): bool
     {
+        if (strtolower(trim((string) ($order->payment_method ?? ''))) === 'credit') {
+            return true;
+        }
+
         if (!$order->relationLoaded('customer')) {
             $order->load('customer');
         }
@@ -1722,6 +1726,10 @@ class ErpOrderService
 
         if ($method === 'online_link') {
             return 'إلكتروني';
+        }
+
+        if ($method === 'credit') {
+            return 'آجل';
         }
 
         return '';

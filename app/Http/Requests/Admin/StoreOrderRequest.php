@@ -48,7 +48,24 @@ class StoreOrderRequest extends FormRequest
             'delivery_date' => 'required|date',
             'delivery_time' => ['required', 'regex:/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
             'note' => 'nullable|string|max:1000',
-            'payment_method' => 'nullable|in:cash,card,online_link,bank_transfer,wallet',
+            'payment_method' => [
+                'nullable',
+                'in:cash,card,online_link,bank_transfer,wallet,credit',
+                function ($attribute, $value, $fail) {
+                    if ($value !== 'credit') {
+                        return;
+                    }
+                    $customerId = $this->input('customer_id');
+                    if (!$customerId) {
+                        $fail('Customer ID is required for credit payment.');
+                        return;
+                    }
+                    $customer = Customer::find($customerId);
+                    if (!$customer || !$customer->is_credit) {
+                        $fail('Credit payment is only available for credit customers.');
+                    }
+                },
+            ],
             'src' => 'required_if:payment_method,online_link|nullable|string|in:knet,cc',
             'offer_ids' => 'nullable|array', // Backward compatibility: simple array of IDs
             'offer_ids.*' => 'required_with:offer_ids|integer|exists:offers,id',

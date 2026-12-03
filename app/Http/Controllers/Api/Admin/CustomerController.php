@@ -102,7 +102,17 @@ class CustomerController extends BaseApiController
 
         $request->validate([
             'name' => ['required', 'string', 'max:255', new CustomerName()],
-            'phone' => 'required|string|max:20|unique:customers,phone',
+            'phone' => [
+                'required',
+                'string',
+                'max:20',
+                'unique:customers,phone',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (KuwaitPhone::findCustomer($value) !== null) {
+                        $fail('The phone has already been taken.');
+                    }
+                },
+            ],
             'customer_code' => 'nullable|string|max:100|unique:customers,customer_code',
             'email' => 'nullable|email|max:255|unique:customers,email',
             'is_active' => 'boolean',
@@ -185,7 +195,7 @@ class CustomerController extends BaseApiController
 
         $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:255', new CustomerName()],
-            'phone' => 'sometimes|required|string|max:20|unique:customers,phone,' . $id,
+            'phone' => 'sometimes|required|string|max:20',
             'customer_code' => 'nullable|string|max:100|unique:customers,customer_code,' . $id,
             'email' => 'nullable|email|max:255|unique:customers,email,' . $id,
             'is_active' => 'boolean',
