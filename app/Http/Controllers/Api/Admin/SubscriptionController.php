@@ -41,7 +41,7 @@ class SubscriptionController extends BaseApiController
             $request->validate([
                 'offer_id' => 'nullable|integer|min:1',
                 'period' => 'nullable|in:3,6,12',
-                'is_active' => 'nullable|boolean',
+                'is_active' => 'nullable|in:true,false,1,0',
                 'search' => 'nullable|string|max:255',
                 'category_id' => 'nullable|integer|min:1',
                 'subcategory_id' => 'nullable|integer|min:1',
@@ -55,6 +55,9 @@ class SubscriptionController extends BaseApiController
             $categoryId = $request->input('category_id');
             $subcategoryId = $request->input('subcategory_id');
             $stockStatus = $request->input('stock_status');
+            $isActive = $request->filled('is_active')
+                ? filter_var($request->input('is_active'), FILTER_VALIDATE_BOOLEAN)
+                : null;
             
             $query = Subscription::with([
                 'offer.conditions.product',
@@ -74,9 +77,9 @@ class SubscriptionController extends BaseApiController
                 $query->where('period', $request->period);
             }
 
-            // Filter by active status
-            if ($request->has('is_active')) {
-                $query->where('is_active', $request->boolean('is_active'));
+            // Filter by active status (accepts true/false/1/0)
+            if ($isActive !== null) {
+                $query->where('is_active', $isActive);
             }
 
             // Search by offer title
@@ -158,7 +161,7 @@ class SubscriptionController extends BaseApiController
             $filters = array_filter([
                 'offer_id' => $request->input('offer_id'),
                 'period' => $request->input('period'),
-                'is_active' => $request->has('is_active') ? $request->boolean('is_active') : null,
+                'is_active' => $isActive,
                 'search' => $request->input('search'),
                 'category_id' => $categoryId,
                 'subcategory_id' => $subcategoryId,
