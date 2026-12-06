@@ -29,19 +29,32 @@ class SubscriptionController extends BaseApiController
     public function index(Request $request): JsonResponse
     {
         try {
+            $request->merge([
+                'category_id' => $this->normalizeOptionalId($request->input('category_id') ?? $request->input('category')),
+                'subcategory_id' => $this->normalizeOptionalId($request->input('subcategory_id') ?? $request->input('subcategory')),
+                'product_packaging_id' => $this->normalizeOptionalId(
+                    $request->input('product_packaging_id') ?? $request->input('packaging_id') ?? $request->input('packaging')
+                ),
+                'stock_status' => $request->input('stock_status') ?? $request->input('stock'),
+            ]);
+
             $request->validate([
                 'offer_id' => 'nullable|integer|min:1',
                 'period' => 'nullable|in:3,6,12',
                 'is_active' => 'nullable|boolean',
                 'search' => 'nullable|string|max:255',
+                'category_id' => 'nullable|integer|min:1',
+                'subcategory_id' => 'nullable|integer|min:1',
+                'stock_status' => 'nullable|in:in_stock,out_of_stock',
                 'product_packaging_id' => 'nullable|integer|min:1',
-                'packaging_id' => 'nullable|integer|min:1',
-                'packaging' => 'nullable|integer|min:1',
                 'per_page' => 'nullable|integer|min:1|max:100',
             ]);
 
             $perPage = $request->input('per_page', 15);
-            $packagingId = $request->input('product_packaging_id') ?? $request->input('packaging_id') ?? $request->input('packaging');
+            $packagingId = $request->input('product_packaging_id');
+            $categoryId = $request->input('category_id');
+            $subcategoryId = $request->input('subcategory_id');
+            $stockStatus = $request->input('stock_status');
             
             $query = Subscription::with([
                 'offer.conditions.product',
@@ -72,6 +85,29 @@ class SubscriptionController extends BaseApiController
                 $query->whereHas('offer', function ($q) use ($search) {
                     $q->where('title_en', 'LIKE', "%{$search}%")
                       ->orWhere('title_ar', 'LIKE', "%{$search}%");
+                });
+            }
+
+            // Filter by category (through offer condition products)
+            if ($categoryId !== null && is_numeric($categoryId)) {
+                $categoryId = (int) $categoryId;
+                $query->whereHas('offer.conditions.product', function ($productQuery) use ($categoryId) {
+                    $productQuery->where('category_id', $categoryId);
+                });
+            }
+
+            // Filter by subcategory (through offer condition products)
+            if ($subcategoryId !== null && is_numeric($subcategoryId)) {
+                $subcategoryId = (int) $subcategoryId;
+                $query->whereHas('offer.conditions.product', function ($productQuery) use ($subcategoryId) {
+                    $productQuery->where('subcategory_id', $subcategoryId);
+                });
+            }
+
+            // Filter by stock availability of related offer line items
+            if (in_array($stockStatus, ['in_stock', 'out_of_stock'], true)) {
+                $query->whereHas('offer', function ($offerQuery) use ($stockStatus) {
+                    $offerQuery->stockStatus($stockStatus);
                 });
             }
 
@@ -124,6 +160,9 @@ class SubscriptionController extends BaseApiController
                 'period' => $request->input('period'),
                 'is_active' => $request->has('is_active') ? $request->boolean('is_active') : null,
                 'search' => $request->input('search'),
+                'category_id' => $categoryId,
+                'subcategory_id' => $subcategoryId,
+                'stock_status' => in_array($stockStatus, ['in_stock', 'out_of_stock'], true) ? $stockStatus : null,
                 'product_packaging_id' => $packagingId,
             ], fn ($value) => $value !== null && $value !== '');
 
@@ -619,5 +658,20 @@ class SubscriptionController extends BaseApiController
         } catch (\Exception $e) {
             return $this->serverErrorResponse('An error occurred while retrieving subscription order: ' . $e->getMessage());
         }
+    }
+
+    private function normalizeOptionalId(mixed $value): ?int
+    {
+        if ($value === null || $value === '' || $value === 'null' || $value === 'undefined' || $value === 'all') {
+            return null;
+        }
+
+        if (!is_numeric($value)) {
+            return null;
+        }
+
+        $id = (int) $value;
+
+        return $id > 0 ? $id : null;
     }
 }

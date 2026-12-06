@@ -320,7 +320,7 @@ class ErpOrderService
             'OrderNumber' => $orderNumber,
         ]);
 
-        $erpStatus = $this->extractErpOrderStatus($result['body'] ?? null, $statusMap);
+        $erpStatus = $this->extractErpOrderStatus($result['body'] ?? null, $statusMap, $orderNumber);
         $localStatus = $this->mapErpStatusToLocal($erpStatus, $statusMap);
         // GetOrderStatus returns the delivery status as a string in "status".
         // evaluateErpBusinessResponse treats non-numeric status as success when HTTP is OK.
@@ -710,9 +710,8 @@ class ErpOrderService
 
     /**
      * Sync ERP-sent regular and subscription orders from ERP.
-     * Regular: pending/processing/rejected only.
+     * Regular & subscription: pending/processing only.
      * Eligible regular orders: is_sent_to_erp or erp_invoice_no set.
-     * Subscription: pending/processing/shipped/rejected only.
      *
      * @return array{
      *   checked: int,
@@ -773,7 +772,7 @@ class ErpOrderService
                 $query->where('is_sent_to_erp', true)
                     ->orWhereNotNull('erp_invoice_no');
             })
-            ->whereIn('status', ['pending', 'processing', 'rejected']);
+            ->whereIn('status', ['pending', 'processing']);
 
         return $this->runErpStatusSyncBatch(
             $this->fetchNextErpStatusSyncOrders($baseQuery, $limit),
@@ -800,7 +799,7 @@ class ErpOrderService
 
         $baseQuery = SubscriptionOrder::query()
             ->whereNotNull('sent_to_erp_at')
-            ->whereIn('status', ['pending', 'processing', 'shipped', 'rejected']);
+            ->whereIn('status', ['pending', 'processing']);
 
         return $this->runErpStatusSyncBatch(
             $this->fetchNextErpStatusSyncOrders($baseQuery, $limit),
@@ -885,7 +884,7 @@ class ErpOrderService
     /**
      * Pull ERP order status string from response body.
      */
-    private function extractErpOrderStatus(mixed $body, ?array $statusMap = null): ?string
+    private function extractErpOrderStatus(mixed $body, ?array $statusMap = null, ?string $orderNumber = null): ?string
     {
         if (!is_array($body)) {
             return null;
@@ -902,6 +901,8 @@ class ErpOrderService
             $body['Result']['status'] ?? null,
         ];
 
+        $unrecognized = [];
+
         foreach ($candidates as $candidate) {
             if (!is_string($candidate) && !is_numeric($candidate)) {
                 continue;
@@ -916,6 +917,17 @@ class ErpOrderService
             if ($this->mapErpStatusToLocal($value, $statusMap) !== null) {
                 return $value;
             }
+
+            $unrecognized[strtolower($value)] = $value;
+        }
+
+        if ($unrecognized !== []) {
+            Log::channel('erp')->warning('Unrecognized ERP order status (not in status map)', [
+                'order_number' => $orderNumber,
+                'erp_statuses' => array_values($unrecognized),
+                'known_statuses' => array_keys($statusMap ?? self::ERP_STATUS_MAP),
+                'body' => $body,
+            ]);
         }
 
         return null;
@@ -1687,26 +1699,34 @@ class ErpOrderService
     }
 
     /**
-     * ERP PaymentMethodTypeID: 5 credit customer, 4 online link, 2 cash (wallet is treated as cash).
+     * ERP PaymentMethodTypeID: 5 credit, 4 online/wallet, 2 cash.
      */
     private function resolvePaymentMethodTypeId(Order $order): int
     {
-        if ($this->isCreditCustomerOrder($order)) {
-            return self::PAYMENT_METHOD_TYPE_CREDIT;
+        $method = strtolower(trim((string) ($order->payment_method ?? '')));
+
+        if ($method === 'online_link' || $method === 'wallet') {
+            return self::PAYMENT_METHOD_TYPE_ONLINE;
         }
 
-        if (strtolower(trim((string) ($order->payment_method ?? ''))) === 'online_link') {
-            return self::PAYMENT_METHOD_TYPE_ONLINE;
+        if ($this->isCreditCustomerOrder($order)) {
+            return self::PAYMENT_METHOD_TYPE_CREDIT;
         }
 
         return self::PAYMENT_METHOD_TYPE_CASH;
     }
 
     /**
-     * ERP Salesmode: 2 for credit customer, 1 for cash / online.
+     * ERP Salesmode: 2 for credit customer, 1 for cash / online / wallet.
      */
     private function resolveSalesMode(Order $order): int
     {
+        $method = strtolower(trim((string) ($order->payment_method ?? '')));
+
+        if ($method === 'wallet' || $method === 'online_link' || $method === 'cash') {
+            return self::SALES_MODE_CASH;
+        }
+
         return $this->isCreditCustomerOrder($order)
             ? self::SALES_MODE_CREDIT
             : self::SALES_MODE_CASH;

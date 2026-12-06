@@ -142,6 +142,48 @@ class Offer extends Model
     }
 
     /**
+     * Scope offers by stock availability of condition/reward line items.
+     * Values: in_stock | out_of_stock
+     */
+    public function scopeStockStatus($query, string $stockStatus)
+    {
+        if (!in_array($stockStatus, ['in_stock', 'out_of_stock'], true)) {
+            return $query;
+        }
+
+        if ($stockStatus === 'in_stock') {
+            return $query->whereDoesntHave('conditions', fn ($q) => static::applyActiveLineItemStockFailure($q, 'offer_conditions'))
+                ->where(function ($q) {
+                    $q->where('reward_type', '!=', 'products')
+                        ->orWhereDoesntHave('rewards', fn ($rewardQuery) => static::applyActiveLineItemStockFailure($rewardQuery, 'offer_rewards'));
+                });
+        }
+
+        return $query->where(function ($q) {
+            $q->whereHas('conditions', fn ($conditionQuery) => static::applyActiveLineItemStockFailure($conditionQuery, 'offer_conditions'))
+                ->orWhere(function ($rewardScope) {
+                    $rewardScope->where('reward_type', 'products')
+                        ->whereHas('rewards', fn ($rewardQuery) => static::applyActiveLineItemStockFailure($rewardQuery, 'offer_rewards'));
+                });
+        });
+    }
+
+    /**
+     * Active line item whose variant is missing, inactive, or under-stocked.
+     */
+    private static function applyActiveLineItemStockFailure($query, string $pivotTable): void
+    {
+        $query->where('is_active', true)
+            ->where(function ($q) use ($pivotTable) {
+                $q->whereDoesntHave('productVariant')
+                    ->orWhereHas('productVariant', function ($variantQuery) use ($pivotTable) {
+                        $variantQuery->where('is_active', false)
+                            ->orWhereColumn('product_variants.quantity', '<', "{$pivotTable}.quantity");
+                    });
+            });
+    }
+
+    /**
      * Get the image URL for this offer
      */
     public function getImageUrlAttribute(): string

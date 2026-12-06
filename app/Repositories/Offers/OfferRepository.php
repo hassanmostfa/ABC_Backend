@@ -87,7 +87,7 @@ class OfferRepository implements OfferRepositoryInterface
 
         // Filter by stock availability of offer line items (conditions + product rewards)
         if (isset($filters['stock_status']) && in_array($filters['stock_status'], ['in_stock', 'out_of_stock'], true)) {
-            $this->applyStockStatusFilter($query, $filters['stock_status']);
+            $query->stockStatus($filters['stock_status']);
         }
 
         if (!empty($filters['sort_by_price'])) {
@@ -223,36 +223,4 @@ class OfferRepository implements OfferRepositoryInterface
         );
     }
 
-    private function applyStockStatusFilter($query, string $stockStatus): void
-    {
-        if ($stockStatus === 'in_stock') {
-            $query->whereDoesntHave('conditions', fn ($q) => $this->applyActiveLineItemStockFailure($q, 'offer_conditions'))
-                ->where(function ($q) {
-                    $q->where('reward_type', '!=', 'products')
-                        ->orWhereDoesntHave('rewards', fn ($rewardQuery) => $this->applyActiveLineItemStockFailure($rewardQuery, 'offer_rewards'));
-                });
-
-            return;
-        }
-
-        $query->where(function ($q) {
-            $q->whereHas('conditions', fn ($conditionQuery) => $this->applyActiveLineItemStockFailure($conditionQuery, 'offer_conditions'))
-                ->orWhere(function ($rewardScope) {
-                    $rewardScope->where('reward_type', 'products')
-                        ->whereHas('rewards', fn ($rewardQuery) => $this->applyActiveLineItemStockFailure($rewardQuery, 'offer_rewards'));
-                });
-        });
-    }
-
-    private function applyActiveLineItemStockFailure($query, string $pivotTable): void
-    {
-        $query->where('is_active', true)
-            ->where(function ($q) use ($pivotTable) {
-                $q->whereDoesntHave('productVariant')
-                    ->orWhereHas('productVariant', function ($variantQuery) use ($pivotTable) {
-                        $variantQuery->where('is_active', false)
-                            ->orWhereColumn('product_variants.quantity', '<', "{$pivotTable}.quantity");
-                    });
-            });
-    }
 }
