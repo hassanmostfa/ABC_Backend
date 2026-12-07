@@ -410,27 +410,6 @@ class ErpOrderService
             $previousStatus = $order->status;
             $erpData = $this->extractErpOrderPayloadData($result['body'] ?? null);
 
-            if ($this->shouldSkipCancelledForTodaysOrder($localStatus, $order)) {
-                Log::channel('erp')->info('Skipping cancelled status for order created today', [
-                    'order_id' => $order->id,
-                    'order_number' => $order->order_number,
-                    'erp_status' => $erpStatus,
-                    'order_date' => $order->created_at?->toDateString(),
-                ]);
-
-                return [
-                    'success' => true,
-                    'message' => 'Skipped: ERP cancelled status for order created today',
-                    'updated' => false,
-                    'order' => $order,
-                    'previous_status' => $previousStatus,
-                    'erp_status' => $erpStatus,
-                    'local_status' => $localStatus,
-                    'erp_response' => $result['body'],
-                    'erp_http_status' => $result['status'],
-                ];
-            }
-
             $updateData = $this->buildOrderUpdateFromErpData($order, $localStatus, $erpData);
 
             if ($updateData === []) {
@@ -582,27 +561,6 @@ class ErpOrderService
             $previousStatus = $order->status;
             $erpData = $this->extractErpOrderPayloadData($result['body'] ?? null);
 
-            if ($this->shouldSkipCancelledForTodaysOrder($localStatus, $order)) {
-                Log::channel('erp')->info('Skipping cancelled status for subscription order created today', [
-                    'subscription_order_id' => $order->id,
-                    'order_number' => $order->order_number,
-                    'erp_status' => $erpStatus,
-                    'order_date' => $order->created_at?->toDateString(),
-                ]);
-
-                return [
-                    'success' => true,
-                    'message' => 'Skipped: ERP cancelled status for order created today',
-                    'updated' => false,
-                    'order' => $order,
-                    'previous_status' => $previousStatus,
-                    'erp_status' => $erpStatus,
-                    'local_status' => $localStatus,
-                    'erp_response' => $result['body'],
-                    'erp_http_status' => $result['status'],
-                ];
-            }
-
             $updateData = $this->buildSubscriptionOrderUpdateFromErpData($order, $localStatus, $erpData);
 
             if ($updateData === []) {
@@ -692,20 +650,6 @@ class ErpOrderService
             'date' => $parsed->format('Y-m-d'),
             'time' => $parsed->format('H:i:s'),
         ];
-    }
-
-    /**
-     * Skip cancelled status when the local order date (created_at) is today.
-     */
-    private function shouldSkipCancelledForTodaysOrder(string $localStatus, Order|SubscriptionOrder $order): bool
-    {
-        if ($localStatus !== 'cancelled') {
-            return false;
-        }
-
-        $orderDate = $order->created_at ?? now();
-
-        return $orderDate->isToday();
     }
 
     /**
