@@ -2,6 +2,7 @@
 
 namespace App\Services\Orders;
 
+use App\Jobs\DispatchErpOrderJob;
 use App\Repositories\Orders\OrderRepositoryInterface;
 use App\Repositories\Invoices\InvoiceRepositoryInterface;
 use App\Services\Payment\InvoiceService;
@@ -95,6 +96,19 @@ class OrderCancellationService
             DB::commit();
 
             $order = $this->orderRepository->findById($orderId);
+
+            // Recreate-cash / cancel: if the order was already on the device, EditOrder with OrderStatusID 13.
+            if ($order && $order->is_sent_to_erp) {
+                try {
+                    DispatchErpOrderJob::dispatchAfterResponse($order->id);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to dispatch ERP cancel sync', [
+                        'order_id' => $orderId,
+                        'message' => $e->getMessage(),
+                    ]);
+                }
+            }
+
             try {
                 if ($order && $order->customer_id) {
                     sendNotification(

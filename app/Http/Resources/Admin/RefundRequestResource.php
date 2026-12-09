@@ -20,6 +20,8 @@ class RefundRequestResource extends JsonResource
             'customer_id' => $this->customer_id,
             'customer_subscription_id' => $this->customer_subscription_id,
             'amount' => (float) $this->amount,
+            'refund_type' => $this->refund_type ?? 'full',
+            'refund_method' => $this->refund_method,
             'status' => $this->status,
             'reason' => $this->reason,
             'admin_notes' => $this->admin_notes,

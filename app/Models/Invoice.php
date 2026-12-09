@@ -54,4 +54,39 @@ class Invoice extends Model
     {
         return $this->hasMany(Payment::class);
     }
+
+    public function refundRequests()
+    {
+        return $this->hasMany(RefundRequest::class);
+    }
+
+    /**
+     * Sum of completed gateway/wallet payments recorded on this invoice.
+     */
+    public function completedPaymentsTotal(): float
+    {
+        return round((float) $this->payments()
+            ->where('status', Payment::STATUS_COMPLETED)
+            ->sum('amount'), 3);
+    }
+
+    /**
+     * Part of the payments already handed back (or queued to be) because the order was edited down.
+     * Rejected requests are excluded: that money is still held against the order.
+     */
+    public function differenceRefundsTotal(): float
+    {
+        return round((float) $this->refundRequests()
+            ->where('refund_type', RefundRequest::TYPE_DIFFERENCE)
+            ->whereIn('status', [RefundRequest::STATUS_PENDING, RefundRequest::STATUS_APPROVED])
+            ->sum('amount'), 3);
+    }
+
+    /**
+     * What the customer has effectively paid towards the current amount due.
+     */
+    public function netPaidAmount(): float
+    {
+        return round(max(0, $this->completedPaymentsTotal() - $this->differenceRefundsTotal()), 3);
+    }
 }

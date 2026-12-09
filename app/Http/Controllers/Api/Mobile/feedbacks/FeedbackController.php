@@ -23,12 +23,14 @@ class FeedbackController extends BaseApiController
     public function index(Request $request): JsonResponse
     {
         $request->validate([
+            'search' => 'nullable|string|max:255',
             'rating' => 'nullable|integer|min:1|max:5',
             'order_id' => 'nullable|integer|exists:orders,id',
             'per_page' => 'nullable|integer|min:1|max:100',
         ]);
 
         $filters = [
+            'search' => $request->input('search'),
             'rating' => $request->input('rating'),
             'order_id' => $request->input('order_id'),
         ];

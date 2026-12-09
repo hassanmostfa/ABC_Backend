@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\Invoice;
 use App\Models\Offer;
 use App\Models\OrderCheckout;
+use App\Models\Payment;
 use App\Models\SpecialOrder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -506,10 +507,15 @@ class OrderService
                 : null;
             
             // Update the order (excluding items, total_amount, offer_ids, and offers)
-            $orderData = Arr::except($data, ['items', 'total_amount', 'used_points', 'offer_ids', 'offers']);
+            $orderData = Arr::except($data, ['items', 'total_amount', 'used_points', 'offer_ids', 'offers', 'src']);
             // Add payment_method to order data if it's a valid value
             if ($paymentMethodForOrder) {
                 $orderData['payment_method'] = $paymentMethodForOrder;
+            }
+            // Gateway chosen by the agent for the extra payment link (online orders only).
+            $requestedGatewaySrc = isset($data['src']) && $data['src'] !== '' ? (string) $data['src'] : null;
+            if ($requestedGatewaySrc !== null) {
+                $orderData['payment_gateway_src'] = $requestedGatewaySrc;
             }
             if (!empty($orderData)) {
                 $order = $this->orderRepository->update($id, $orderData);
@@ -744,16 +750,195 @@ class OrderService
                 }
             }
 
+            // Online (payment link) orders: settle the difference between what was paid and the new total.
+            // Done last so a failure still rolls the whole edit back.
+            $paymentAdjustment = $this->emptyPaymentAdjustment($newAmountDue, $newAmountDue);
+            if (
+                $currentInvoice
+                && $paymentMethod === 'online_link'
+                && $oldPaymentMethod === 'online_link'
+                && $order->customer_id
+            ) {
+                $paymentAdjustment = $this->reconcileOnlinePaymentAfterEdit(
+                    $id,
+                    $currentInvoice->id,
+                    (float) $currentInvoice->amount_due,
+                    $newAmountDue,
+                    $requestedGatewaySrc
+                );
+            }
+
             DB::commit();
 
             // Reload order with relationships
             $order = $this->orderRepository->findById($id);
             $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice', 'customerAddress']);
 
-            $newStatus = $order->status;
-            if ($oldStatus !== $newStatus) {
-                try {
-                    if ($order->customer_id) {
+            if ($paymentAdjustment['type'] === 'payment_required') {
+                $this->dispatchPaymentLinkSmsForOrder($id);
+            }
+
+            $this->dispatchErpAfterOrderEdit($order, $data, $currentInvoice, $newAmountDue, $paymentAdjustment);
+
+            $this->notifyCustomerOfOrderUpdate($order, $oldStatus);
+
+            return [
+                'success' => true,
+                'order' => $order,
+                'payment_adjustment' => $paymentAdjustment,
+            ];
+        } catch (\Exception $e) {
+            DB::rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * @return array{type: string, amount: float, previous_amount_due: float, new_amount_due: float, paid_amount: float, payment_link: ?string, requires_refund_decision: bool, message: string}
+     */
+    protected function emptyPaymentAdjustment(float $previousAmountDue, float $newAmountDue, float $paidAmount = 0.0): array
+    {
+        return [
+            'type' => 'none',
+            'amount' => 0.0,
+            'previous_amount_due' => round($previousAmountDue, 3),
+            'new_amount_due' => round($newAmountDue, 3),
+            'paid_amount' => round($paidAmount, 3),
+            'payment_link' => null,
+            'requires_refund_decision' => false,
+            'message' => '',
+        ];
+    }
+
+    /**
+     * Settle an edited online-payment order against what the customer already paid.
+     *
+     *  - new total lower  => invoice stays paid, the agent is asked whether to open a refund request
+     *  - new total same   => invoice stays paid, nothing to collect
+     *  - new total higher => invoice goes back to pending and a payment link is created for the difference
+     *
+     * Must run inside the update transaction.
+     *
+     * @return array{type: string, amount: float, previous_amount_due: float, new_amount_due: float, paid_amount: float, payment_link: ?string, requires_refund_decision: bool, message: string}
+     * @throws \Exception
+     */
+    protected function reconcileOnlinePaymentAfterEdit(
+        int $orderId,
+        int $invoiceId,
+        float $oldAmountDue,
+        float $newAmountDue,
+        ?string $requestedGatewaySrc = null
+    ): array {
+        $invoice = Invoice::query()->lockForUpdate()->find($invoiceId);
+        if (!$invoice) {
+            return $this->emptyPaymentAdjustment($oldAmountDue, $newAmountDue);
+        }
+
+        $wasPaid = $invoice->status === 'paid';
+        $netPaid = $invoice->netPaidAmount();
+        $amountChanged = abs($newAmountDue - $oldAmountDue) >= 0.0005;
+        $adjustment = $this->emptyPaymentAdjustment($oldAmountDue, $newAmountDue, $netPaid);
+
+        // Still waiting on the first payment and the total did not move: the existing link stays valid.
+        if (!$wasPaid && !$amountChanged) {
+            return $adjustment;
+        }
+
+        // Any link opened for the previous total is obsolete now.
+        $this->voidStaleOnlinePayments($invoice);
+
+        $difference = round($newAmountDue - $netPaid, 3);
+
+        if ($difference > 0.0005) {
+            $order = Order::with(['customer', 'items'])->find($orderId);
+            $src = $requestedGatewaySrc ?: $order?->payment_gateway_src;
+            if ($src === null || $src === '') {
+                throw new \Exception('A payment gateway (src) is required to create the payment link for the extra amount.');
+            }
+
+            if ($wasPaid) {
+                $this->invoiceService->markAsUnpaid($invoice->id);
+            }
+
+            $paymentLink = $this->generatePaymentLink($order, $invoice, $difference, 25, $src);
+            if (!$paymentLink) {
+                throw new \Exception('Failed to generate the payment link for the extra amount.');
+            }
+
+            $this->invoiceRepository->update($invoice->id, ['payment_link' => $paymentLink]);
+            $this->recordOttuPendingPayment($invoice, $order, $difference, $src, $paymentLink);
+
+            return array_merge($adjustment, [
+                'type' => 'payment_required',
+                'amount' => $difference,
+                'payment_link' => $paymentLink,
+                'message' => 'The new total is higher than the amount paid. A payment link was created for the difference.',
+            ]);
+        }
+
+        // Covered by what was already paid.
+        if (!$wasPaid) {
+            $this->invoiceService->markAsPaid($invoice->id);
+        }
+
+        if ($difference < -0.0005) {
+            $overpaid = round(-$difference, 3);
+
+            return array_merge($adjustment, [
+                'type' => 'refund_available',
+                'amount' => $overpaid,
+                'requires_refund_decision' => true,
+                'message' => 'The new total is lower than the amount paid. Choose whether to create a refund request for the difference; otherwise it is returned to the customer wallet.',
+            ]);
+        }
+
+        return $adjustment;
+    }
+
+    /**
+     * Cancel unpaid/failed Ottu sessions of an invoice and mark their payment rows cancelled.
+     *
+     * @throws \Exception when a session cannot be cancelled (it may still be payable at the old amount)
+     */
+    protected function voidStaleOnlinePayments(Invoice $invoice): void
+    {
+        $stalePayments = Payment::query()
+            ->where('invoice_id', $invoice->id)
+            ->where('gateway', 'ottu')
+            ->whereIn('status', [Payment::STATUS_PENDING, Payment::STATUS_FAILED])
+            ->get();
+
+        foreach ($stalePayments as $payment) {
+            if ($payment->track_id) {
+                $result = $this->ottuService->cancelPaymentSession((string) $payment->track_id);
+                if (!$result['success']) {
+                    throw new \Exception(
+                        'Could not cancel the previous payment link: ' . ($result['error'] ?? 'unknown error')
+                    );
+                }
+            }
+
+            $payment->update(['status' => Payment::STATUS_CANCELLED, 'paid_at' => null]);
+        }
+    }
+
+    /**
+     * Notify the customer that their order was updated.
+     * Only sends when the customer has at least one device token (app install / push enabled).
+     */
+    protected function notifyCustomerOfOrderUpdate(Order $order, ?string $oldStatus): void
+    {
+        try {
+            if ($order->customer_id) {
+                $customer = $order->relationLoaded('customer')
+                    ? $order->customer
+                    : $order->customer()->first();
+
+                if ($customer && $customer->hasDeviceTokens()) {
+                    $newStatus = $order->status;
+                    $statusChanged = $oldStatus !== null && $oldStatus !== $newStatus;
+
+                    if ($statusChanged) {
                         sendNotification(
                             null,
                             $order->customer_id,
@@ -769,38 +954,109 @@ class OrderService
                             'تم تحديث حالة الطلب',
                             "تم تغيير حالة طلبك رقم {$order->order_number} من {$oldStatus} إلى {$newStatus}."
                         );
+                    } else {
+                        sendNotification(
+                            null,
+                            $order->customer_id,
+                            'Order Updated',
+                            "Your order {$order->order_number} has been updated.",
+                            'order',
+                            [
+                                'order_id' => $order->id,
+                                'order_number' => $order->order_number,
+                                'status' => $newStatus,
+                            ],
+                            'تم تحديث الطلب',
+                            "تم تحديث طلبك رقم {$order->order_number}."
+                        );
                     }
-
-                    sendNotification(
-                        null,
-                        null,
-                        'Order Updated',
-                        "Order {$order->order_number} status changed from {$oldStatus} to {$newStatus}.",
-                        'order',
-                        [
-                            'order_id' => $order->id,
-                            'order_number' => $order->order_number,
-                            'old_status' => $oldStatus,
-                            'new_status' => $newStatus,
-                        ],
-                        'تم تحديث الطلب',
-                        "تم تغيير حالة الطلب رقم {$order->order_number} من {$oldStatus} إلى {$newStatus}."
-                    );
-                } catch (\Exception $e) {
-                    Log::warning('Failed to dispatch order status notifications', [
-                        'order_id' => $order->id,
-                        'message' => $e->getMessage(),
-                    ]);
                 }
             }
 
-            return [
-                'success' => true,
-                'order' => $order
-            ];
+            $newStatus = $order->status;
+            if ($oldStatus !== null && $oldStatus !== $newStatus) {
+                sendNotification(
+                    null,
+                    null,
+                    'Order Updated',
+                    "Order {$order->order_number} status changed from {$oldStatus} to {$newStatus}.",
+                    'order',
+                    [
+                        'order_id' => $order->id,
+                        'order_number' => $order->order_number,
+                        'old_status' => $oldStatus,
+                        'new_status' => $newStatus,
+                    ],
+                    'تم تحديث الطلب',
+                    "تم تغيير حالة الطلب رقم {$order->order_number} من {$oldStatus} إلى {$newStatus}."
+                );
+            }
         } catch (\Exception $e) {
-            DB::rollBack();
-            throw $e;
+            Log::warning('Failed to dispatch order update notifications', [
+                'order_id' => $order->id,
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Push an edited order to the ERP (device) once it is ready for delivery:
+     * cash/wallet/credit immediately, online orders only when the invoice is fully covered.
+     *
+     * @param array<string, mixed> $requestData
+     * @param array{type: string} $paymentAdjustment
+     */
+    protected function dispatchErpAfterOrderEdit(
+        Order $order,
+        array $requestData,
+        ?Invoice $previousInvoice,
+        float $newAmountDue,
+        array $paymentAdjustment
+    ): void {
+        if (in_array($order->status, ['cancelled', 'completed', 'refund', 'rejected'], true)) {
+            return;
+        }
+
+        $orderContentKeys = [
+            'items', 'offers', 'offer_ids', 'coupon_code', 'used_points', 'customer_id', 'charity_id',
+            'customer_address_id', 'delivery_type', 'delivery_date', 'delivery_time', 'note', 'address',
+            'payment_method',
+        ];
+        $contentChanged = count(array_intersect($orderContentKeys, array_keys($requestData))) > 0
+            || ($previousInvoice && abs($newAmountDue - (float) $previousInvoice->amount_due) >= 0.0005);
+
+        if (!$contentChanged) {
+            return;
+        }
+
+        if ($order->payment_method === 'online_link') {
+            // Case 2.3: never push EditOrder until the customer pays the difference (invoice fully covered).
+            if (($paymentAdjustment['type'] ?? 'none') === 'payment_required') {
+                return;
+            }
+
+            $order->loadMissing('invoice.payments');
+            $invoice = $order->invoice;
+            if (!$invoice || $invoice->status !== 'paid') {
+                return;
+            }
+
+            $amountDue = (float) $invoice->amount_due;
+            $netPaid = $invoice->netPaidAmount();
+            if ($netPaid + 0.0005 < $amountDue) {
+                return;
+            }
+        } elseif (!in_array($order->payment_method, ['cash', 'wallet', 'credit'], true)) {
+            return;
+        }
+
+        try {
+            DispatchErpOrderJob::dispatchAfterResponse($order->id);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to dispatch ERP sync after order edit', [
+                'order_id' => $order->id,
+                'message' => $e->getMessage(),
+            ]);
         }
     }
 
@@ -910,9 +1166,9 @@ class OrderService
             return ['success' => false, 'message' => 'Invoice is already paid.'];
         }
 
-        $totalPaid = (float) $invoice->payments()->where('status', 'completed')->sum('amount');
+        $totalPaid = $invoice->netPaidAmount();
         $amountDue = (float) $invoice->amount_due;
-        $remainingAmount = max(0, $amountDue - $totalPaid);
+        $remainingAmount = round(max(0, $amountDue - $totalPaid), 3);
         if ($remainingAmount <= 0) {
             return ['success' => false, 'message' => 'No amount due for this order.'];
         }

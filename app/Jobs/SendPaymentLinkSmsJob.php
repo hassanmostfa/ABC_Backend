@@ -77,9 +77,7 @@ class SendPaymentLinkSmsJob implements ShouldQueue
             return;
         }
 
-        $totalPaid = $invoice
-            ? (float) $invoice->payments->where('status', 'completed')->sum('amount')
-            : 0.0;
+        $totalPaid = $invoice ? $invoice->netPaidAmount() : 0.0;
         $amountDue = max(0, (float) ($invoice->amount_due ?? 0) - $totalPaid);
 
         $this->deliverSms(

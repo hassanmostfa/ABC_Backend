@@ -153,6 +153,14 @@ class Customer extends Authenticatable
     }
 
     /**
+     * Whether this customer can receive mobile push (has at least one FCM device token).
+     */
+    public function hasDeviceTokens(): bool
+    {
+        return $this->deviceTokens()->whereNotNull('token')->where('token', '!=', '')->exists();
+    }
+
+    /**
      * Get the customer who referred this customer
      */
     public function referrer()

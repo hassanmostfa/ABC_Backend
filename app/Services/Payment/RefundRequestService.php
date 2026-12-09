@@ -6,7 +6,9 @@ use App\Models\Order;
 use App\Models\RefundRequest;
 use App\Repositories\Invoices\InvoiceRepositoryInterface;
 use App\Repositories\Orders\OrderRepositoryInterface;
+use App\Models\Invoice;
 use App\Services\Orders\OrderCancellationService;
+use App\Services\Wallet\WalletService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -17,8 +19,145 @@ class RefundRequestService
         protected InvoiceService $invoiceService,
         protected OrderRepositoryInterface $orderRepository,
         protected InvoiceRepositoryInterface $invoiceRepository,
-        protected OrderCancellationService $orderCancellationService
+        protected OrderCancellationService $orderCancellationService,
+        protected WalletService $walletService
     ) {}
+
+    /**
+     * After an online order was edited to a lower total, settle the overpaid difference.
+     *
+     * - $createRefundRequest = true:  pending refund request for the difference, sent to Finance.
+     * - $createRefundRequest = false: the difference is credited to the customer wallet.
+     *
+     * The order itself is not cancelled or moved to refund status.
+     *
+     * @return array{success: bool, message: string, order?: Order, refund_request?: RefundRequest, amount?: float}
+     */
+    public function resolveOrderEditOverpayment(int $orderId, bool $createRefundRequest, ?string $reason = null): array
+    {
+        $order = $this->orderRepository->findById($orderId);
+        if (!$order) {
+            return ['success' => false, 'message' => 'Order not found'];
+        }
+
+        if ($order->payment_method !== 'online_link') {
+            return ['success' => false, 'message' => 'Only online payment orders can have an overpaid difference refunded.'];
+        }
+
+        if (in_array($order->status, ['cancelled', 'refund'], true)) {
+            return ['success' => false, 'message' => 'Cannot refund a difference on a ' . $order->status . ' order.'];
+        }
+
+        if (!$order->customer_id) {
+            return ['success' => false, 'message' => 'Order has no customer to refund.'];
+        }
+
+        try {
+            DB::beginTransaction();
+
+            // Lock the invoice so a double click cannot refund the same difference twice.
+            $invoice = Invoice::query()->where('order_id', $orderId)->lockForUpdate()->first();
+            if (!$invoice || $invoice->status !== 'paid') {
+                DB::rollBack();
+
+                return ['success' => false, 'message' => 'There is no overpaid amount to refund for this order.'];
+            }
+
+            $overpaid = round($invoice->netPaidAmount() - (float) $invoice->amount_due, 3);
+            if ($overpaid <= 0.0005) {
+                DB::rollBack();
+
+                return ['success' => false, 'message' => 'There is no overpaid amount to refund for this order.'];
+            }
+
+            if ($createRefundRequest) {
+                $refundRequest = RefundRequest::create([
+                    'order_id' => $order->id,
+                    'invoice_id' => $invoice->id,
+                    'customer_id' => $order->customer_id,
+                    'amount' => $overpaid,
+                    'refund_type' => RefundRequest::TYPE_DIFFERENCE,
+                    'refund_method' => RefundRequest::METHOD_FINANCE,
+                    'status' => RefundRequest::STATUS_PENDING,
+                    'reason' => $reason ?: 'Order edited: new total is lower than the amount paid.',
+                ]);
+            } else {
+                $this->walletService->addBalance((int) $order->customer_id, $overpaid);
+
+                $refundRequest = RefundRequest::create([
+                    'order_id' => $order->id,
+                    'invoice_id' => $invoice->id,
+                    'customer_id' => $order->customer_id,
+                    'amount' => $overpaid,
+                    'refund_type' => RefundRequest::TYPE_DIFFERENCE,
+                    'refund_method' => RefundRequest::METHOD_WALLET,
+                    'status' => RefundRequest::STATUS_APPROVED,
+                    'reason' => $reason ?: 'Order edited: new total is lower than the amount paid.',
+                    'admin_notes' => 'Difference returned to the customer wallet.',
+                    'approved_by' => Auth::id(),
+                    'approved_at' => now(),
+                ]);
+            }
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            throw $e;
+        }
+
+        $refundRequest->load(['order', 'customer']);
+
+        if ($createRefundRequest) {
+            $this->notifyRefundRequestCreated($refundRequest);
+        } else {
+            $this->notifyDifferenceReturnedToWallet($refundRequest);
+        }
+
+        $order = $this->orderRepository->findById($orderId);
+        $order?->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy']);
+
+        return [
+            'success' => true,
+            'message' => $createRefundRequest
+                ? 'Refund request for the difference was sent to Finance.'
+                : 'The difference was returned to the customer wallet.',
+            'order' => $order,
+            'refund_request' => $refundRequest,
+            'amount' => $overpaid,
+        ];
+    }
+
+    protected function notifyDifferenceReturnedToWallet(RefundRequest $refundRequest): void
+    {
+        try {
+            if (!$refundRequest->customer_id) {
+                return;
+            }
+
+            $amount = number_format((float) $refundRequest->amount, 3);
+            $orderNumber = $refundRequest->order?->order_number;
+
+            sendNotification(
+                null,
+                $refundRequest->customer_id,
+                'Refund Added To Wallet',
+                "{$amount} KWD from order {$orderNumber} was returned to your wallet.",
+                'payment',
+                [
+                    'refund_request_id' => $refundRequest->id,
+                    'order_id' => $refundRequest->order_id,
+                    'amount' => $refundRequest->amount,
+                ],
+                'تمت إضافة المبلغ إلى المحفظة',
+                "تمت إعادة {$amount} د.ك من الطلب {$orderNumber} إلى محفظتك."
+            );
+        } catch (\Exception $e) {
+            Log::warning('Failed to dispatch wallet refund notification', [
+                'refund_request_id' => $refundRequest->id,
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
 
     /**
      * Move a paid order to refund status and create a pending refund request.
@@ -38,6 +177,7 @@ class RefundRequestService
 
         if ($order->status === 'refund') {
             $existing = RefundRequest::where('order_id', $order->id)
+                ->where('refund_type', RefundRequest::TYPE_FULL)
                 ->where('status', RefundRequest::STATUS_PENDING)
                 ->first();
 
@@ -59,6 +199,7 @@ class RefundRequestService
 
             $refundRequest = RefundRequest::where('order_id', $order->id)
                 ->where('invoice_id', $invoice->id)
+                ->where('refund_type', RefundRequest::TYPE_FULL)
                 ->where('status', RefundRequest::STATUS_PENDING)
                 ->first();
 
@@ -201,6 +342,8 @@ class RefundRequestService
 
                     $customerSubscription->update(['status' => 'cancelled']);
                 }
+            } elseif ($refundRequest->isDifferenceRefund()) {
+                // Only the overpaid difference is paid back; the order and its invoice stay active.
             } else {
                 if ($refundRequest->invoice_id) {
                     $this->invoiceService->markAsRefunded($refundRequest->invoice_id);
@@ -230,9 +373,11 @@ class RefundRequestService
 
             return [
                 'success' => true,
-                'message' => $refundRequest->isSubscriptionRefund()
-                    ? 'Subscription refund approved. Pending orders cancelled. Refund the amount manually.'
-                    : 'Refund approved and order cancelled. Refund the amount manually.',
+                'message' => match (true) {
+                    $refundRequest->isSubscriptionRefund() => 'Subscription refund approved. Pending orders cancelled. Refund the amount manually.',
+                    $refundRequest->isDifferenceRefund() => 'Refund of the order difference approved. Refund the amount manually.',
+                    default => 'Refund approved and order cancelled. Refund the amount manually.',
+                },
                 'refund_request' => $refundRequest->fresh(['order', 'invoice', 'customer', 'customerSubscription']),
             ];
         } catch (\Exception $e) {
@@ -272,7 +417,7 @@ class RefundRequestService
                 if ($customerSubscription && $customerSubscription->status === 'pending_cancellation') {
                     $customerSubscription->update(['status' => 'active']);
                 }
-            } else {
+            } elseif (!$refundRequest->isDifferenceRefund()) {
                 $order = $refundRequest->order;
                 if ($order && $order->status === 'refund') {
                     $this->orderRepository->update($order->id, ['status' => 'pending']);
@@ -285,9 +430,11 @@ class RefundRequestService
 
             return [
                 'success' => true,
-                'message' => $refundRequest->isSubscriptionRefund()
-                    ? 'Subscription refund request rejected. Subscription remains active.'
-                    : 'Refund request rejected. Order returned to pending.',
+                'message' => match (true) {
+                    $refundRequest->isSubscriptionRefund() => 'Subscription refund request rejected. Subscription remains active.',
+                    $refundRequest->isDifferenceRefund() => 'Refund request for the order difference rejected. The order is unchanged.',
+                    default => 'Refund request rejected. Order returned to pending.',
+                },
                 'refund_request' => $refundRequest->fresh(['order', 'invoice', 'customer', 'customerSubscription']),
             ];
         } catch (\Exception $e) {

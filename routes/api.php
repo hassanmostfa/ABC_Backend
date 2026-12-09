@@ -352,6 +352,7 @@ Route::middleware(['auth:sanctum', 'special-order.portal'])->prefix('admin')->gr
          Route::put('/{id}', 'update')->middleware(['admin.permission:orders,edit', 'prevent.update.completed.order']);
          Route::patch('/{id}/cancel', 'cancel')->middleware('admin.permission:orders,edit');
          Route::post('/{id}/regenerate-payment-link', 'regeneratePaymentLink')->middleware('admin.permission:orders,edit');
+         Route::post('/{id}/refund-difference', 'refundDifference')->middleware('admin.permission:orders,edit');
          Route::post('/{id}/sync-payment', 'syncPayment')->middleware('admin.permission:orders,edit');
          Route::post('/{id}/resend-to-erp', 'resendToErp')->middleware('admin.permission:orders,edit');
          Route::get('/{id}/erp-status', 'getErpStatus')->middleware('admin.permission:orders,view');

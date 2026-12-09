@@ -13,12 +13,24 @@ class RefundRequest extends Model
     const STATUS_APPROVED = 'approved';
     const STATUS_REJECTED = 'rejected';
 
+    /** Whole order is refunded and cancelled on approval. */
+    const TYPE_FULL = 'full';
+    /** Only the overpaid difference after an order edit; the order stays active. */
+    const TYPE_DIFFERENCE = 'difference';
+
+    /** Finance pays the customer back manually. */
+    const METHOD_FINANCE = 'finance';
+    /** Difference was credited straight to the customer wallet. */
+    const METHOD_WALLET = 'wallet';
+
     protected $fillable = [
         'order_id',
         'invoice_id',
         'customer_id',
         'customer_subscription_id',
         'amount',
+        'refund_type',
+        'refund_method',
         'status',
         'reason',
         'admin_notes',
@@ -27,7 +39,7 @@ class RefundRequest extends Model
     ];
 
     protected $casts = [
-        'amount' => 'decimal:2',
+        'amount' => 'decimal:3',
         'approved_at' => 'datetime',
     ];
 
@@ -59,5 +71,10 @@ class RefundRequest extends Model
     public function isSubscriptionRefund(): bool
     {
         return !is_null($this->customer_subscription_id);
+    }
+
+    public function isDifferenceRefund(): bool
+    {
+        return $this->refund_type === self::TYPE_DIFFERENCE;
     }
 }

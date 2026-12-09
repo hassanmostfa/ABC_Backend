@@ -60,6 +60,8 @@ class UpdateOrderRequest extends FormRequest
             'offer_snapshot' => 'sometimes|nullable|array',
             'coupon_code' => 'sometimes|nullable|string|max:50',
             'delivery_type' => 'sometimes|nullable|in:pickup,delivery',
+            // Gateway for the payment link created when an online order is edited to a higher total.
+            'src' => 'sometimes|nullable|string|in:knet,cc',
             // Omit both when e.g. only cancelling; if one is sent, the other is required (same as create).
             'delivery_date' => 'nullable|date|required_with:delivery_time',
             'delivery_time' => ['nullable', 'required_with:delivery_date', 'regex:/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],

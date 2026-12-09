@@ -17,6 +17,11 @@ class ErpOrderService
 
     private const ERP_PRICE_DECIMALS = 6;
 
+    /** OrderStatusID values accepted by /API/Order/EditOrder. */
+    private const ERP_ORDER_STATUS_PENDING = 2;
+    private const ERP_ORDER_STATUS_PROCESSING = 3;
+    private const ERP_ORDER_STATUS_CANCELLED = 13;
+
     /** @var list<string> */
     private const ERP_PRICE_FIELDS = ['DeliveryValue', 'NetTotal', 'GrossTotal', 'TotalTax', 'TotalDiscount', 'price', 'discountAmount', 'taxAmount'];
 
@@ -153,16 +158,126 @@ class ErpOrderService
 
         $order->loadMissing(['items.variant', 'invoice', 'customer', 'charity']);
 
-        $result = $this->sendOrder($order);
+        $result = $this->pushOrder($order);
         if (!$result['success']) {
-            Log::channel('erp')->warning('ERP SendOrder failed after cash/wallet order created', [
+            Log::channel('erp')->warning('ERP push failed after cash/wallet order created or edited', [
                 'order_id'     => $order->id,
                 'order_number' => $order->order_number,
+                'action'       => $result['action'] ?? null,
                 'error'        => $result['error'],
                 'http_status'  => $result['status'],
             ]);
         } else {
             $order->update(['is_sent_to_erp' => true]);
+        }
+    }
+
+    /**
+     * Send a new order (SendOrder) or, when the ERP already has it, push the edit (EditOrder).
+     *
+     * @return array{success: bool, status: int|null, body: mixed, error: string|null, action: string}
+     */
+    public function pushOrder(Order $order): array
+    {
+        if ($order->is_sent_to_erp) {
+            return array_merge($this->editOrder($order), ['action' => 'EditOrder']);
+        }
+
+        return array_merge($this->sendOrder($order), ['action' => 'SendOrder']);
+    }
+
+    /**
+     * Update an order the ERP already has via POST /API/Order/EditOrder.
+     *
+     * @param  Order  $order  Must have items.variant and invoice loaded (or will be eager-loaded here).
+     * @return array{success: bool, status: int|null, body: mixed, error: string|null}
+     */
+    public function editOrder(Order $order): array
+    {
+        $order->loadMissing(['items.variant', 'invoice.payments', 'customer', 'customerAddress.country', 'customerAddress.governorate', 'customerAddress.area']);
+
+        $statusId = $this->resolveErpOrderStatusId($order);
+        if ($statusId === null) {
+            return [
+                'success' => false,
+                'status'  => null,
+                'body'    => null,
+                'error'   => 'Order status "' . $order->status . '" has no ERP status id for EditOrder.',
+            ];
+        }
+
+        $payload  = $this->normalizeOrderPayloadPrices($this->buildEditPayload($order, $statusId));
+        $endpoint = $this->buildEndpoint('/API/Order/EditOrder');
+
+        return $this->request($endpoint, $this->buildSendOrderRequestOptions($payload, [
+            'action'       => 'EditOrder',
+            'order_number' => $order->order_number,
+            'items_count'  => is_array($payload['allItems'] ?? null) ? count($payload['allItems']) : 0,
+        ]));
+    }
+
+    /**
+     * Payload for /API/Order/EditOrder.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildEditPayload(Order $order, int $statusId): array
+    {
+        return [
+            'OrderNumber'         => $order->order_number,
+            'LPO'                 => $this->resolveLpo($order),
+            'Notes'               => $this->resolveNotes($order),
+            'PaymentMethodTypeID' => $this->resolvePaymentMethodTypeId($order),
+            'Salesmode'           => $this->resolveSalesMode($order),
+            'OrderStatusID'       => $statusId,
+            'allItems'            => $this->buildItems($order),
+        ];
+    }
+
+    /**
+     * ERP OrderStatusID for EditOrder: pending 2, processing 3, cancelled 13.
+     */
+    private function resolveErpOrderStatusId(Order $order): ?int
+    {
+        return match (strtolower(trim((string) $order->status))) {
+            'pending'    => self::ERP_ORDER_STATUS_PENDING,
+            'processing' => self::ERP_ORDER_STATUS_PROCESSING,
+            'cancelled'  => self::ERP_ORDER_STATUS_CANCELLED,
+            default      => null,
+        };
+    }
+
+    /**
+     * After a local order is cancelled: if it was already on the device, push EditOrder with OrderStatusID 13.
+     * Used by recreate-cash (cancel old order) and normal cancel. Logs on failure; does not throw.
+     */
+    public function dispatchAfterOrderCancelled(Order $order): void
+    {
+        if ($order->status !== 'cancelled') {
+            return;
+        }
+
+        if (!$order->is_sent_to_erp) {
+            return;
+        }
+
+        $order->loadMissing([
+            'items.variant',
+            'invoice.payments',
+            'customer',
+            'customerAddress.country',
+            'customerAddress.governorate',
+            'customerAddress.area',
+        ]);
+
+        $result = $this->editOrder($order);
+        if (!$result['success']) {
+            Log::channel('erp')->warning('ERP EditOrder failed after order cancelled', [
+                'order_id'     => $order->id,
+                'order_number' => $order->order_number,
+                'error'        => $result['error'],
+                'http_status'  => $result['status'],
+            ]);
         }
     }
 
@@ -227,11 +342,12 @@ class ErpOrderService
             return;
         }
 
-        $result = $this->sendOrder($order);
+        $result = $this->pushOrder($order);
         if (!$result['success']) {
-            Log::channel('erp')->warning('ERP SendOrder failed after online invoice paid', [
+            Log::channel('erp')->warning('ERP push failed after online invoice paid', [
                 'order_id'     => $order->id,
                 'order_number' => $order->order_number,
+                'action'       => $result['action'] ?? null,
                 'error'        => $result['error'],
                 'http_status'  => $result['status'],
             ]);

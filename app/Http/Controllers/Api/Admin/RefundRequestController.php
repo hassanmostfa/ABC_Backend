@@ -6,6 +6,8 @@ use App\Http\Controllers\Api\BaseApiController;
 use App\Http\Resources\Admin\RefundRequestResource;
 use App\Models\RefundRequest;
 use App\Services\Payment\RefundRequestService;
+use App\Support\KuwaitPhone;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 
@@ -21,14 +23,19 @@ class RefundRequestController extends BaseApiController
     public function index(Request $request): JsonResponse
     {
         $request->validate([
+            'search' => 'nullable|string|max:255',
             'status' => 'nullable|in:pending,approved,rejected',
             'per_page' => 'nullable|integer|min:1|max:100',
         ]);
 
         $query = RefundRequest::with(['order', 'customer', 'customerSubscription'])->orderBy('created_at', 'desc');
 
-        if ($request->has('status')) {
+        if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
+        }
+
+        if ($request->filled('search')) {
+            $this->applyCustomerNameOrPhoneSearch($query, (string) $request->input('search'));
         }
 
         $perPage = $request->input('per_page', 15);
@@ -38,6 +45,51 @@ class RefundRequestController extends BaseApiController
             $refundRequests->through(fn ($r) => new RefundRequestResource($r)),
             'Refund requests retrieved successfully'
         );
+    }
+
+    /**
+     * Restrict refund requests to ones whose customer name or phone matches the search.
+     */
+    protected function applyCustomerNameOrPhoneSearch(Builder $query, string $search): void
+    {
+        $search = trim($search);
+        if ($search === '') {
+            return;
+        }
+
+        $phoneTerms = $this->phoneSearchTerms($search);
+
+        $query->whereHas('customer', function (Builder $customerQuery) use ($search, $phoneTerms) {
+            $customerQuery->where(function (Builder $q) use ($search, $phoneTerms) {
+                $q->where('name', 'LIKE', "%{$search}%");
+
+                foreach ($phoneTerms as $term) {
+                    $q->orWhere('phone', 'LIKE', '%' . $term . '%');
+                }
+            });
+        });
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function phoneSearchTerms(string $search): array
+    {
+        $terms = [trim($search)];
+        $digitsOnly = preg_replace('/\D+/', '', $search) ?? '';
+
+        if ($digitsOnly !== '') {
+            $terms[] = $digitsOnly;
+
+            $localDigits = KuwaitPhone::withoutCountryCode($digitsOnly);
+            if ($localDigits !== '') {
+                $terms[] = $localDigits;
+                $terms[] = '965' . $localDigits;
+                $terms[] = '+965' . $localDigits;
+            }
+        }
+
+        return array_values(array_unique(array_filter($terms)));
     }
 
     /**

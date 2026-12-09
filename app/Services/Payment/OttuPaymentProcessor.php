@@ -484,8 +484,9 @@ class OttuPaymentProcessor
             if ($newStatus === 'completed') {
                 $invoiceLocked = Invoice::where('id', $invoice->id)->lockForUpdate()->first();
                 if ($invoiceLocked && $invoiceLocked->status !== 'paid') {
-                    $totalPaid = (float) Payment::where('invoice_id', $invoice->id)->where('status', 'completed')->sum('amount');
-                    if ($totalPaid >= (float) $invoiceLocked->amount_due) {
+                    // Net of any "difference" refunds so an edited order is only paid once the new total is covered.
+                    $totalPaid = $invoiceLocked->netPaidAmount();
+                    if ($totalPaid + 0.0005 >= (float) $invoiceLocked->amount_due) {
                         $invoiceLocked->update([
                             'paid_at' => now('Asia/Kuwait'),
                             'status' => 'paid',

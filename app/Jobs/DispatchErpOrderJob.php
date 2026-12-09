@@ -27,6 +27,13 @@ class DispatchErpOrderJob
         $order->loadMissing(['items.variant', 'invoice', 'customer', 'charity']);
 
         try {
+            // Recreate-cash and normal cancel: tell ERP the old order is cancelled (OrderStatusID 13).
+            if ($order->status === 'cancelled') {
+                $erpOrderService->dispatchAfterOrderCancelled($order);
+
+                return;
+            }
+
             if (in_array($order->payment_method, ['cash', 'wallet', 'credit'], true)) {
                 $erpOrderService->dispatchAfterCashOrWalletOrderCreated($order);
                 return;

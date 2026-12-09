@@ -294,8 +294,58 @@ class OrderController extends BaseApiController
             
             // Log activity
             logAdminActivity('updated', 'Order', $id);
-            
-            return $this->updatedResponse(new OrderResource($result['order']), 'Order updated successfully');
+
+            $adjustment = $result['payment_adjustment'] ?? null;
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Order updated successfully',
+                'data' => new OrderResource($result['order']),
+                // Tells the dashboard what to do next: ask about a refund, or show the new payment link.
+                'payment_adjustment' => $adjustment,
+            ], 200);
+        } catch (\Exception $e) {
+            $code = is_numeric($e->getCode()) && $e->getCode() > 0 ? (int) $e->getCode() : 500;
+            return $this->errorResponse($e->getMessage(), $code);
+        }
+    }
+
+    /**
+     * After editing an online order to a lower total: either send a refund request for the
+     * difference to Finance (create_refund_request = true) or return it to the customer wallet.
+     */
+    public function refundDifference(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'create_refund_request' => 'required|boolean',
+            'reason' => 'nullable|string|max:1000',
+        ]);
+
+        try {
+            $createRefundRequest = $request->boolean('create_refund_request');
+            $result = $this->refundRequestService->resolveOrderEditOverpayment(
+                $id,
+                $createRefundRequest,
+                $validated['reason'] ?? null
+            );
+
+            if (!$result['success']) {
+                $code = $result['message'] === 'Order not found' ? 404 : 400;
+                return $this->errorResponse($result['message'], $code);
+            }
+
+            logAdminActivity(
+                $createRefundRequest ? 'requested refund for order difference' : 'returned order difference to wallet',
+                'Order',
+                $id
+            );
+
+            return $this->updatedResponse([
+                'order' => new OrderResource($result['order']),
+                'refund_request' => new RefundRequestResource($result['refund_request']),
+                'amount' => $result['amount'],
+                'refunded_to' => $createRefundRequest ? 'finance' : 'wallet',
+            ], $result['message']);
         } catch (\Exception $e) {
             $code = is_numeric($e->getCode()) && $e->getCode() > 0 ? (int) $e->getCode() : 500;
             return $this->errorResponse($e->getMessage(), $code);
