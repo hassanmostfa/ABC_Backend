@@ -1086,12 +1086,32 @@ class OrderService
     protected function generatePaymentLink(Order $order, Invoice $invoice, float $amount, ?int $timeoutSeconds = null, ?string $pgCode = null): ?string
     {
         try {
-            $paymentUrl = $this->ottuService->createPayment($order, $amount, $timeoutSeconds, $pgCode);
-            Log::info('Payment link generated successfully for order ' . $order->id);
+            // Ottu rejects reused order_no; every new/replacement link needs a unique value.
+            $ottuOrderNo = $this->nextOttuOrderNo($order, $invoice);
+            $paymentUrl = $this->ottuService->createPayment($order, $amount, $timeoutSeconds, $pgCode, $ottuOrderNo);
+            Log::info('Payment link generated successfully for order ' . $order->id, [
+                'ottu_order_no' => $ottuOrderNo,
+                'amount' => $amount,
+            ]);
             return $paymentUrl;
         } catch (\Exception $e) {
             throw $e;
         }
+    }
+
+    /**
+     * Unique Ottu order_no for this order: {order_number}-P{n}.
+     * Needed because Ottu keeps order_no unique even after a session is cancelled.
+     */
+    protected function nextOttuOrderNo(Order $order, Invoice $invoice): string
+    {
+        $base = (string) $order->order_number;
+        $attempt = (int) Payment::query()
+            ->where('invoice_id', $invoice->id)
+            ->where('gateway', 'ottu')
+            ->count() + 1;
+
+        return $base . '-P' . max(1, $attempt);
     }
 
     /**

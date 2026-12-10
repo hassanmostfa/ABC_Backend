@@ -383,7 +383,18 @@ class OttuPaymentProcessor
             return $this->processVerifiedCheckoutPayment($trackId, $statusResult);
         }
 
-        $order = $orderNumber ? $this->orderRepository->findByOrderNumber($orderNumber) : null;
+        // Prefer order from the pending payment row (works when Ottu order_no has a -P{n} suffix).
+        $order = null;
+        if ($existingPayment?->invoice_id) {
+            $invoiceFromPayment = Invoice::query()->with('order')->find($existingPayment->invoice_id);
+            $order = $invoiceFromPayment?->order;
+        }
+
+        if (!$order && $orderNumber) {
+            $order = $this->orderRepository->findByOrderNumber($orderNumber)
+                ?? $this->findOrderByOttuOrderNo($orderNumber);
+        }
+
         if (!$order) {
             $subscriptionCheckout = $orderNumber
                 ? SubscriptionCheckout::query()->where('checkout_number', $orderNumber)->first()
@@ -832,6 +843,23 @@ class OttuPaymentProcessor
     protected function shouldAllowPaymentRetry(): bool
     {
         return (bool) config('services.ottu.enable_pending_status', true);
+    }
+
+    /**
+     * Resolve a local order from an Ottu order_no that may include a -P{n} payment attempt suffix.
+     */
+    protected function findOrderByOttuOrderNo(string $orderNumber): ?Order
+    {
+        $orderNumber = trim($orderNumber);
+        if ($orderNumber === '') {
+            return null;
+        }
+
+        if (preg_match('/^(.*)-P\d+$/', $orderNumber, $matches) === 1) {
+            return $this->orderRepository->findByOrderNumber($matches[1]);
+        }
+
+        return null;
     }
 
     public function resolvePaymentStatus(array $statusResult): string

@@ -185,10 +185,20 @@ class OttuService
     /**
      * Create a payment transaction via Ottu Checkout API.
      *
+     * Ottu requires a unique order_no per checkout. Pass $orderNoOverride when creating
+     * an extra / replacement link for an order that already had a payment session
+     * (e.g. edit with higher total, regenerate link).
+     *
      * @param string|null $pgCodeOverride  Request `src` / Ottu pg_code (e.g. "cc" → credit-card live / cyber-source-nbk test, "knet" → knet). Falls back to config.
+     * @param string|null $orderNoOverride Unique Ottu order_no; defaults to the local order number.
      */
-    public function createPayment(Order $order, float $amount, ?int $timeoutSeconds = null, ?string $pgCodeOverride = null): string
-    {
+    public function createPayment(
+        Order $order,
+        float $amount,
+        ?int $timeoutSeconds = null,
+        ?string $pgCodeOverride = null,
+        ?string $orderNoOverride = null
+    ): string {
         if (!$order->relationLoaded('customer')) {
             $order->load('customer');
         }
@@ -204,13 +214,16 @@ class OttuService
         $endpoint = $this->checkoutCreateEndpoint();
 
         $pgCode = $this->resolvePgCode($pgCodeOverride);
+        $orderNo = ($orderNoOverride !== null && trim($orderNoOverride) !== '')
+            ? trim($orderNoOverride)
+            : (string) $order->order_number;
 
         $payload = [
             'type' => config('services.ottu.type', 'payment_request'),
             'pg_codes' => [$pgCode],
             'amount' => number_format($amount, 3, '.', ''),
             'currency_code' => config('services.ottu.currency', 'KWD'),
-            'order_no' => $order->order_number,
+            'order_no' => $orderNo,
             'customer_id' => (string) $customer->id,
             'customer_first_name' => $customer->name,
             'customer_email' => $this->resolveCustomerEmail($customer),
@@ -224,7 +237,7 @@ class OttuService
             $payload['extra'] = $extra;
         }
 
-        $this->applyLiveCheckoutFields($payload, $customer, $order->order_number, $amount);
+        $this->applyLiveCheckoutFields($payload, $customer, $orderNo, $amount);
 
         Log::info('Ottu checkout request', [
             'endpoint' => $endpoint,
