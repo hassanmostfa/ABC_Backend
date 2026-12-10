@@ -1085,33 +1085,52 @@ class OrderService
      */
     protected function generatePaymentLink(Order $order, Invoice $invoice, float $amount, ?int $timeoutSeconds = null, ?string $pgCode = null): ?string
     {
-        try {
-            // Ottu rejects reused order_no; every new/replacement link needs a unique value.
-            $ottuOrderNo = $this->nextOttuOrderNo($order, $invoice);
-            $paymentUrl = $this->ottuService->createPayment($order, $amount, $timeoutSeconds, $pgCode, $ottuOrderNo);
-            Log::info('Payment link generated successfully for order ' . $order->id, [
-                'ottu_order_no' => $ottuOrderNo,
-                'amount' => $amount,
-            ]);
-            return $paymentUrl;
-        } catch (\Exception $e) {
-            throw $e;
+        $lastException = null;
+
+        // Retry with a fresh Ottu order_no if Ottu still reports a uniqueness clash.
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            try {
+                $ottuOrderNo = $this->nextOttuOrderNo($order, $invoice);
+                $paymentUrl = $this->ottuService->createPayment($order, $amount, $timeoutSeconds, $pgCode, $ottuOrderNo);
+                Log::info('Payment link generated successfully for order ' . $order->id, [
+                    'ottu_order_no' => $ottuOrderNo,
+                    'amount' => $amount,
+                    'attempt' => $attempt,
+                ]);
+
+                return $paymentUrl;
+            } catch (\Exception $e) {
+                $lastException = $e;
+                $message = $e->getMessage();
+                $isOrderNoUnique = str_contains($message, 'order_no') && str_contains($message, 'unique');
+                if (!$isOrderNoUnique || $attempt >= 3) {
+                    throw $e;
+                }
+
+                Log::warning('Ottu order_no clash, retrying with a new order_no', [
+                    'order_id' => $order->id,
+                    'attempt' => $attempt,
+                    'message' => $message,
+                ]);
+                usleep(100000);
+            }
         }
+
+        throw $lastException ?? new \Exception('Failed to generate payment link.');
     }
 
     /**
-     * Unique Ottu order_no for this order: {order_number}-P{n}.
-     * Needed because Ottu keeps order_no unique even after a session is cancelled.
+     * Always-unique Ottu order_no for this order.
+     * Ottu keeps order_no unique forever (even after cancel), and a failed local save
+     * can leave an Ottu-side reservation — so a counter like -P2 can collide on retry.
+     * Format: {order_number}-P{YmdHis}{random} e.g. CALS-2026-000571-P202604101945321A3F
      */
     protected function nextOttuOrderNo(Order $order, Invoice $invoice): string
     {
         $base = (string) $order->order_number;
-        $attempt = (int) Payment::query()
-            ->where('invoice_id', $invoice->id)
-            ->where('gateway', 'ottu')
-            ->count() + 1;
+        $suffix = now('Asia/Kuwait')->format('YmdHis') . strtoupper(bin2hex(random_bytes(2)));
 
-        return $base . '-P' . max(1, $attempt);
+        return $base . '-P' . $suffix;
     }
 
     /**

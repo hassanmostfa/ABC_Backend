@@ -846,7 +846,8 @@ class OttuPaymentProcessor
     }
 
     /**
-     * Resolve a local order from an Ottu order_no that may include a -P{n} payment attempt suffix.
+     * Resolve a local order from an Ottu order_no that may include a -P… payment attempt suffix.
+     * Supports both -P{n} and -P{YmdHis}{hex} forms.
      */
     protected function findOrderByOttuOrderNo(string $orderNumber): ?Order
     {
@@ -855,8 +856,13 @@ class OttuPaymentProcessor
             return null;
         }
 
-        if (preg_match('/^(.*)-P\d+$/', $orderNumber, $matches) === 1) {
-            return $this->orderRepository->findByOrderNumber($matches[1]);
+        // Strip trailing -P… attempt suffix added for Ottu uniqueness.
+        if (preg_match('/^(.*)-P[A-Za-z0-9]+$/', $orderNumber, $matches) === 1) {
+            $base = $matches[1];
+            $order = $this->orderRepository->findByOrderNumber($base);
+            if ($order) {
+                return $order;
+            }
         }
 
         return null;
