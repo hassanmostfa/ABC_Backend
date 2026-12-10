@@ -484,7 +484,9 @@ class OrderService
             $oldStatus = $currentOrder ? $currentOrder->status : null;
             $currentInvoice = $this->invoiceRepository->getByOrder($id);
             $oldUsedPoints = $currentInvoice ? $currentInvoice->used_points : 0;
-            
+
+            // If the device already has this order as pending/processing, keep that status on edit.
+            $this->preserveErpPendingOrProcessingStatus($currentOrder, $data);
 
             $customerId = $data['customer_id'] ?? $currentOrder->customer_id;
 
@@ -1019,6 +1021,56 @@ class OrderService
                 'message' => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * When editing an order already on the device, adopt ERP pending/processing so local
+     * status (and the later EditOrder push) stay aligned with the device workflow.
+     * Explicit terminal status changes in the request are left alone.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function preserveErpPendingOrProcessingStatus(Order $order, array &$data): void
+    {
+        if (!$order->is_sent_to_erp && empty($order->erp_invoice_no)) {
+            return;
+        }
+
+        $requestedStatus = isset($data['status'])
+            ? strtolower(trim((string) $data['status']))
+            : null;
+        if (in_array($requestedStatus, ['cancelled', 'completed', 'refund', 'rejected'], true)) {
+            return;
+        }
+
+        try {
+            $result = app(ErpOrderService::class)->getOrderStatus((string) $order->order_number);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to fetch ERP status while editing order', [
+                'order_id' => $order->id,
+                'order_number' => $order->order_number,
+                'message' => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        if (!($result['success'] ?? false)) {
+            Log::warning('ERP status check failed while editing order', [
+                'order_id' => $order->id,
+                'order_number' => $order->order_number,
+                'error' => $result['error'] ?? null,
+            ]);
+
+            return;
+        }
+
+        $erpLocalStatus = $result['local_status'] ?? null;
+        if (!in_array($erpLocalStatus, ['pending', 'processing'], true)) {
+            return;
+        }
+
+        $data['status'] = $erpLocalStatus;
     }
 
     /**

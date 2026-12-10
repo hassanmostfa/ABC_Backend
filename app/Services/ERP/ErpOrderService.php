@@ -196,7 +196,7 @@ class ErpOrderService
     {
         $order->loadMissing(['items.variant', 'invoice.payments', 'customer', 'customerAddress.country', 'customerAddress.governorate', 'customerAddress.area']);
 
-        $statusId = $this->resolveErpOrderStatusId($order);
+        $statusId = $this->resolveErpOrderStatusIdForEdit($order);
         if ($statusId === null) {
             return [
                 'success' => false,
@@ -245,6 +245,40 @@ class ErpOrderService
             'cancelled'  => self::ERP_ORDER_STATUS_CANCELLED,
             default      => null,
         };
+    }
+
+    /**
+     * Prefer the device's live pending/processing status when pushing EditOrder so item
+     * edits do not overwrite the ERP workflow. Cancelled always uses local status.
+     */
+    private function resolveErpOrderStatusIdForEdit(Order $order): ?int
+    {
+        if (strtolower(trim((string) $order->status)) === 'cancelled') {
+            return self::ERP_ORDER_STATUS_CANCELLED;
+        }
+
+        try {
+            $result = $this->getOrderStatus((string) $order->order_number);
+            $erpLocalStatus = $result['local_status'] ?? null;
+            if (($result['success'] ?? false) && in_array($erpLocalStatus, ['pending', 'processing'], true)) {
+                if ($order->status !== $erpLocalStatus) {
+                    $order->status = $erpLocalStatus;
+                    $order->save();
+                }
+
+                return $erpLocalStatus === 'processing'
+                    ? self::ERP_ORDER_STATUS_PROCESSING
+                    : self::ERP_ORDER_STATUS_PENDING;
+            }
+        } catch (\Throwable $e) {
+            Log::channel('erp')->warning('Failed to fetch ERP status before EditOrder', [
+                'order_id' => $order->id,
+                'order_number' => $order->order_number,
+                'message' => $e->getMessage(),
+            ]);
+        }
+
+        return $this->resolveErpOrderStatusId($order);
     }
 
     /**
