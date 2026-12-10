@@ -345,6 +345,7 @@ class RefundRequestService
             } elseif ($refundRequest->isDifferenceRefund()) {
                 // Only the overpaid difference is paid back; the order and its invoice stay active.
             } else {
+                // Full order refund: cancelOrder blocks when ERP status is completed (no ERP cancel push).
                 if ($refundRequest->invoice_id) {
                     $this->invoiceService->markAsRefunded($refundRequest->invoice_id);
                 }
@@ -356,7 +357,12 @@ class RefundRequestService
                 );
 
                 if (!$cancelResult['success']) {
-                    throw new \Exception($cancelResult['message']);
+                    DB::rollBack();
+
+                    return [
+                        'success' => false,
+                        'message' => $cancelResult['message'],
+                    ];
                 }
             }
 

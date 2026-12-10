@@ -5,6 +5,7 @@ namespace App\Services\Orders;
 use App\Jobs\DispatchErpOrderJob;
 use App\Repositories\Orders\OrderRepositoryInterface;
 use App\Repositories\Invoices\InvoiceRepositoryInterface;
+use App\Services\ERP\ErpOrderService;
 use App\Services\Payment\InvoiceService;
 use App\Services\Wallet\WalletService;
 use App\Services\Points\PointsService;
@@ -46,6 +47,11 @@ class OrderCancellationService
 
         if ($order->status === 'cancelled') {
             return ['success' => false, 'message' => 'Order is already cancelled'];
+        }
+
+        $completedOnErp = $this->rejectCancelIfCompletedOnErp($order);
+        if ($completedOnErp !== null) {
+            return $completedOnErp;
         }
 
         $invoice = $this->invoiceRepository->getByOrder($orderId);
@@ -150,5 +156,60 @@ class OrderCancellationService
             DB::rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * If the device already shows the order as completed, block cancel/refund-cancel
+     * and do not push EditOrder cancellation to ERP.
+     *
+     * @return array{success: bool, message: string}|null
+     */
+    protected function rejectCancelIfCompletedOnErp($order): ?array
+    {
+        if (!$order->is_sent_to_erp && empty($order->erp_invoice_no)) {
+            return null;
+        }
+
+        try {
+            $result = app(ErpOrderService::class)->getOrderStatus((string) $order->order_number);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to fetch ERP status before cancel', [
+                'order_id' => $order->id,
+                'order_number' => $order->order_number,
+                'message' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        if (!($result['success'] ?? false)) {
+            Log::warning('ERP status check failed before cancel', [
+                'order_id' => $order->id,
+                'order_number' => $order->order_number,
+                'error' => $result['error'] ?? null,
+            ]);
+
+            return null;
+        }
+
+        if (($result['local_status'] ?? null) !== 'completed') {
+            return null;
+        }
+
+        if ($order->status !== 'completed') {
+            try {
+                $this->orderRepository->update($order->id, ['status' => 'completed']);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to sync local status to completed from ERP', [
+                    'order_id' => $order->id,
+                    'message' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return [
+            'success' => false,
+            'message' => 'This order is completed and cannot be updated.',
+        ];
     }
 }
