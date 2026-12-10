@@ -538,7 +538,8 @@ class OrderService
                 $order->unsetRelation('offers');
             }
 
-            // Replace order lines when items and/or offers are sent: delete current lines, keep only request data.
+            // Replace order lines when items and/or offers are sent: rebuild like create so offer
+            // condition products are included in the total (not only reward lines).
             $recalculatedTotalAmount = null;
             $calculatedOfferDiscount = null;
             $itemsProvided = array_key_exists('items', $data);
@@ -550,16 +551,13 @@ class OrderService
                             DB::rollBack();
                             throw new \Exception('Items are required when no offers are provided.');
                         }
-                        $result = $this->orderItemService->processItemsForUpdate($id, []);
-                        $recalculatedTotalAmount = 0;
+                        $baseItems = [];
                     } else {
-                        $result = $this->orderItemService->processItemsForUpdate($id, $data['items']);
-                        $recalculatedTotalAmount = $result['totalAmount'];
+                        $baseItems = $data['items'];
                     }
                 } else {
-                    // Offers-only update: drop current lines, then re-add previous non-offer products
-                    // plus fresh offer reward lines for the newly synced offers.
-                    $existingNonOfferItems = $order->items()
+                    // Offers-only update: keep previous non-offer products, rebuild offer lines fresh.
+                    $baseItems = $order->items()
                         ->where(function ($q) {
                             $q->where('is_offer', false)->orWhereNull('is_offer');
                         })
@@ -570,34 +568,38 @@ class OrderService
                         ])
                         ->values()
                         ->all();
-
-                    $result = $this->orderItemService->processItemsForUpdate($id, $existingNonOfferItems);
-                    $recalculatedTotalAmount = $result['totalAmount'];
                 }
 
-                $this->orderRepository->update($id, ['total_amount' => $recalculatedTotalAmount]);
+                $this->orderItemService->clearOrderItems($id);
+
+                $orderItemsData = [];
+                $recalculatedTotalAmount = 0.0;
+                if (!empty($baseItems)) {
+                    $result = $this->orderItemService->processItems($baseItems);
+                    $orderItemsData = $result['orderItemsData'];
+                    $recalculatedTotalAmount = (float) $result['totalAmount'];
+                }
 
                 $calculatedOfferDiscount = 0.00;
                 $offersToProcess = $order->offers()->get();
-
-                if ($offersToProcess->isNotEmpty()) {
-                    foreach ($offersToProcess as $currentOffer) {
-                        $quantity = max(1, (int) ($currentOffer->pivot->quantity ?? 1));
-                        for ($i = 0; $i < $quantity; $i++) {
-                            if ($currentOffer->reward_type === 'products') {
-                                $additionalTotal = $this->offerService->createOfferRewardItems($id, $currentOffer);
-                                $recalculatedTotalAmount = ($recalculatedTotalAmount ?? 0) + $additionalTotal;
-                            }
-
-                            $discount = $this->offerService->calculateOfferDiscount(
-                                $currentOffer,
-                                $recalculatedTotalAmount ?? 0
-                            );
-                            $calculatedOfferDiscount += $discount;
-                        }
+                foreach ($offersToProcess as $currentOffer) {
+                    $quantity = max(1, (int) ($currentOffer->pivot->quantity ?? 1));
+                    for ($i = 0; $i < $quantity; $i++) {
+                        $offerResult = $this->offerService->processOfferRewards(
+                            $currentOffer,
+                            $orderItemsData,
+                            $recalculatedTotalAmount
+                        );
+                        $orderItemsData = $offerResult['orderItemsData'];
+                        $recalculatedTotalAmount = (float) $offerResult['totalAmount'];
+                        $calculatedOfferDiscount += (float) $offerResult['offerDiscount'];
                     }
-                    $this->orderRepository->update($id, ['total_amount' => $recalculatedTotalAmount]);
                 }
+
+                $this->orderItemService->assertSufficientStock($orderItemsData);
+                $this->orderItemService->applyLineTax($orderItemsData);
+                $this->orderItemService->createOrderItems($id, $orderItemsData);
+                $this->orderRepository->update($id, ['total_amount' => $recalculatedTotalAmount]);
             }
 
             // Handle points discount update
@@ -622,23 +624,25 @@ class OrderService
                 $currentInvoice
             );
 
-            // Validate minimum order amount based on order type (charity vs customer)
+            // Same basis as create: minimums use the payable value after offer/coupon/points discounts.
+            $finalAmountAfterAllDiscounts = max(
+                0,
+                (float) $currentTotalAmount - (float) $offerDiscount - (float) $couponsDiscount - (float) $pointsDiscount
+            );
             $charityId = $data['charity_id'] ?? $order->charity_id;
             $customerId = $data['customer_id'] ?? $order->customer_id;
-            
+
             if ($charityId) {
-                // Charity order - check minimum charity order
                 $minimumCharityOrder = (float) \App\Models\Setting::getValue('minimum_charity_order', 13);
-                if ($currentTotalAmount < $minimumCharityOrder) {
+                if ($finalAmountAfterAllDiscounts < $minimumCharityOrder) {
                     DB::rollBack();
-                    throw new \Exception("Minimum charity order amount is {$minimumCharityOrder}. Current order amount is {$currentTotalAmount}.");
+                    throw new \Exception("Minimum charity order amount is {$minimumCharityOrder}. Current order amount is {$finalAmountAfterAllDiscounts}.");
                 }
             } elseif ($customerId) {
-                // Customer/home order - check minimum home order
                 $minimumHomeOrder = (float) \App\Models\Setting::getValue('minimum_home_order', 5);
-                if ($currentTotalAmount < $minimumHomeOrder) {
+                if ($finalAmountAfterAllDiscounts < $minimumHomeOrder) {
                     DB::rollBack();
-                    throw new \Exception("Minimum home order amount is {$minimumHomeOrder}. Current order amount is {$currentTotalAmount}.");
+                    throw new \Exception("Minimum home order amount is {$minimumHomeOrder}. Current order amount is {$finalAmountAfterAllDiscounts}.");
                 }
             }
 
