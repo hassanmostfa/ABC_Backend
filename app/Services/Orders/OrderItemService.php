@@ -427,150 +427,29 @@ class OrderItemService
     }
 
     /**
-     * Process order items for update
+     * Replace all order items on update: restore stock for current lines, delete them,
+     * then create only the items from the request (item ids in the payload are ignored).
      *
      * @param int $orderId
      * @param array $items
-     * @return array
+     * @return array{totalAmount: float, orderItemsData: array<int, array<string, mixed>>}
      * @throws \Exception
      */
     public function processItemsForUpdate(int $orderId, array $items): array
     {
+        $this->clearOrderItems($orderId);
+
         if (empty($items)) {
             return ['totalAmount' => 0, 'orderItemsData' => []];
         }
 
-        $existingItemIds = collect($items)->pluck('id')->filter()->toArray();
-        
-        // Get all current order items
-        $currentItems = $this->orderItemRepository->getByOrder($orderId);
-        $currentItemIds = $currentItems->pluck('id')->toArray();
-        
-        // Delete items that are not in the request and restore quantities
-        $itemsToDelete = array_diff($currentItemIds, $existingItemIds);
-        foreach ($itemsToDelete as $itemId) {
-            $itemToDelete = $this->orderItemRepository->findById($itemId);
-            if ($itemToDelete) {
-                // Restore variant quantity
-                $variant = ProductVariant::find($itemToDelete->variant_id);
-                if ($variant) {
-                    $newQuantity = ($variant->quantity ?? 0) + $itemToDelete->quantity;
-                    $variant->update(['quantity' => $newQuantity]);
-                }
-            }
-            $this->orderItemRepository->delete($itemId);
-        }
-
-        // Calculate new total amount
-        $totalAmount = 0;
-        $orderItemsData = [];
-
-        // Fetch variants and prepare order items data
-        foreach ($items as $item) {
-            $variant = ProductVariant::with('product')->find($item['variant_id']);
-            
-            if (!$variant) {
-                DB::rollBack();
-                throw new \Exception('Variant not found: ' . $item['variant_id']);
-            }
-
-            if (!$variant->is_active) {
-                DB::rollBack();
-                throw new \Exception('Variant is not active: ' . $item['variant_id']);
-            }
-
-            $quantity = $item['quantity'];
-            
-            // Check quantity availability
-            if (isset($item['id']) && $item['id']) {
-                // Updating existing item - need to account for restored quantity
-                $existingItem = $this->orderItemRepository->findById($item['id']);
-                if ($existingItem) {
-                    $oldQuantity = $existingItem->quantity;
-                    // Available quantity = current + old quantity (since we'll restore it)
-                    $availableQuantity = ($variant->quantity ?? 0) + $oldQuantity;
-                } else {
-                    $availableQuantity = $variant->quantity ?? 0;
-                }
-            } else {
-                // New item - use current quantity
-                $availableQuantity = $variant->quantity ?? 0;
-            }
-            
-            if (self::stockCheckEnabled() && $availableQuantity < $quantity) {
-                DB::rollBack();
-                $productName = $variant->product->name_en ?? $variant->product->name_ar ?? 'Product';
-                $sizeInfo = $variant->size ? ' - ' . $variant->size : '';
-                throw new \Exception(
-                    "Insufficient quantity for {$productName}{$sizeInfo}. Available: {$availableQuantity}, Requested: {$quantity}"
-                );
-            }
-            
-            $unitPrice = $variant->price;
-            $totalPrice = $unitPrice * $quantity;
-            $totalAmount += $totalPrice;
-
-            $taxRate = (float) \App\Models\Setting::getValue('tax', 0.15);
-
-            // Build product name
-            $productName = $variant->product->name_en ?? $variant->product->name_ar ?? 'Product';
-            if ($variant->size) {
-                $productName .= ' - ' . $variant->size;
-            }
-
-            $orderItemData = [
-                'variant_id' => $variant->id,
-                'product_id' => $variant->product_id,
-                'name' => $productName,
-                'sku' => $variant->sku,
-                'quantity' => $quantity,
-                'unit_price' => $unitPrice,
-                'total_price' => $totalPrice,
-                'is_offer' => false,
-                'offer_line_kind' => null,
-                'discount' => 0,
-                'tax' => OrderItem::computeLineTax($totalPrice, 0, $taxRate),
-            ];
-
-            if (isset($item['id']) && $item['id']) {
-                // Update existing item - adjust quantities
-                $existingItem = $this->orderItemRepository->findById($item['id']);
-                if ($existingItem) {
-                    $oldQuantity = $existingItem->quantity;
-                    $newQuantity = $quantity;
-                    
-                    // Restore old quantity and deduct new quantity
-                    $variant = ProductVariant::find($item['variant_id']);
-                    if ($variant) {
-                        $currentQuantity = $variant->quantity ?? 0;
-                        $newVariantQuantity = $currentQuantity + $oldQuantity - $newQuantity;
-                        $newVariantQuantity = max(0, $newVariantQuantity);
-                        $variant->update(['quantity' => $newVariantQuantity]);
-                    }
-                }
-                
-                $orderItemData['order_id'] = $orderId;
-                $this->orderItemRepository->update($item['id'], $orderItemData);
-            } else {
-                // Create new item - deduct quantity
-                $orderItemData['order_id'] = $orderId;
-                $this->orderItemRepository->create($orderItemData);
-                
-                // Update variant quantity
-                $variant = ProductVariant::find($item['variant_id']);
-                if ($variant) {
-                    $newQuantity = max(0, ($variant->quantity ?? 0) - $quantity);
-                    $variant->update(['quantity' => $newQuantity]);
-                }
-            }
-            
-            // Store for offer processing
-            $orderItemsData[] = $orderItemData;
-        }
+        $processed = $this->processItems($items);
+        $this->applyLineTax($processed['orderItemsData']);
+        $this->createOrderItems($orderId, $processed['orderItemsData']);
 
         return [
-            'totalAmount' => $totalAmount,
-            'orderItemsData' => $orderItemsData
+            'totalAmount' => $processed['totalAmount'],
+            'orderItemsData' => $processed['orderItemsData'],
         ];
     }
 

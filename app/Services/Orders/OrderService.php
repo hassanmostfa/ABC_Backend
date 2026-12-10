@@ -530,56 +530,73 @@ class OrderService
                 $this->offerService->addOfferPointsToCustomer($order, $this->customerRepository);
             }
 
-            // Handle order items if provided
+            // Sync offers first when provided so line rebuild uses the final offer set.
+            $offersProvided = array_key_exists('offers', $data) || array_key_exists('offer_ids', $data);
+            if ($offersProvided) {
+                $offersToSync = $this->resolveOffersToSync($data, $customerId);
+                $order->offers()->sync($offersToSync);
+                $order->unsetRelation('offers');
+            }
+
+            // Replace order lines when items and/or offers are sent: delete current lines, keep only request data.
             $recalculatedTotalAmount = null;
             $calculatedOfferDiscount = null;
-            if (isset($data['items'])) {
-                // Clear items if empty and no offers
-                if (empty($data['items'])) {
-                    $updatedOfferIds = $data['offer_ids'] ?? [];
-                    $currentOfferIds = $order->offers()->pluck('offers.id')->toArray();
-                    $hasOffers = !empty($updatedOfferIds) || !empty($currentOfferIds);
-                    if (!$hasOffers) {
-                        DB::rollBack();
-                        throw new \Exception('Items are required when no offers are provided.');
+            $itemsProvided = array_key_exists('items', $data);
+            if ($itemsProvided || $offersProvided) {
+                if ($itemsProvided) {
+                    if (empty($data['items'])) {
+                        $hasOffers = $order->offers()->exists();
+                        if (!$hasOffers) {
+                            DB::rollBack();
+                            throw new \Exception('Items are required when no offers are provided.');
+                        }
+                        $result = $this->orderItemService->processItemsForUpdate($id, []);
+                        $recalculatedTotalAmount = 0;
+                    } else {
+                        $result = $this->orderItemService->processItemsForUpdate($id, $data['items']);
+                        $recalculatedTotalAmount = $result['totalAmount'];
                     }
-                    $this->orderItemService->clearOrderItems($id);
-                    $recalculatedTotalAmount = 0;
                 } else {
-                    $result = $this->orderItemService->processItemsForUpdate($id, $data['items']);
+                    // Offers-only update: drop current lines, then re-add previous non-offer products
+                    // plus fresh offer reward lines for the newly synced offers.
+                    $existingNonOfferItems = $order->items()
+                        ->where(function ($q) {
+                            $q->where('is_offer', false)->orWhereNull('is_offer');
+                        })
+                        ->get()
+                        ->map(fn ($item) => [
+                            'variant_id' => (int) $item->variant_id,
+                            'quantity' => (int) $item->quantity,
+                        ])
+                        ->values()
+                        ->all();
+
+                    $result = $this->orderItemService->processItemsForUpdate($id, $existingNonOfferItems);
                     $recalculatedTotalAmount = $result['totalAmount'];
                 }
-                
-                // Calculate offer discount if offers are present
+
+                $this->orderRepository->update($id, ['total_amount' => $recalculatedTotalAmount]);
+
                 $calculatedOfferDiscount = 0.00;
-                $updatedOfferIds = $data['offer_ids'] ?? [];
-                $offersToProcess = [];
-                
-                if (!empty($updatedOfferIds)) {
-                    // Use updated offer IDs
-                    $offersToProcess = Offer::whereIn('id', $updatedOfferIds)->get();
-                } else {
-                    // Use current order offers (load them if not already loaded)
-                    $offersToProcess = $order->relationLoaded('offers') 
-                        ? $order->offers 
-                        : $order->offers()->get();
-                }
-                    
+                $offersToProcess = $order->offers()->get();
+
                 if ($offersToProcess->isNotEmpty()) {
                     foreach ($offersToProcess as $currentOffer) {
-                        // Create offer reward items if reward type is products
-                        if ($currentOffer->reward_type === 'products') {
-                            $additionalTotal = $this->offerService->createOfferRewardItems($id, $currentOffer);
-                            $recalculatedTotalAmount = ($recalculatedTotalAmount ?? $order->total_amount ?? 0) + $additionalTotal;
-                            $this->orderRepository->update($id, ['total_amount' => $recalculatedTotalAmount]);
+                        $quantity = max(1, (int) ($currentOffer->pivot->quantity ?? 1));
+                        for ($i = 0; $i < $quantity; $i++) {
+                            if ($currentOffer->reward_type === 'products') {
+                                $additionalTotal = $this->offerService->createOfferRewardItems($id, $currentOffer);
+                                $recalculatedTotalAmount = ($recalculatedTotalAmount ?? 0) + $additionalTotal;
+                            }
+
+                            $discount = $this->offerService->calculateOfferDiscount(
+                                $currentOffer,
+                                $recalculatedTotalAmount ?? 0
+                            );
+                            $calculatedOfferDiscount += $discount;
                         }
-                        
-                        $discount = $this->offerService->calculateOfferDiscount(
-                            $currentOffer,
-                            $recalculatedTotalAmount ?? $order->total_amount ?? 0
-                        );
-                        $calculatedOfferDiscount += $discount;
                     }
+                    $this->orderRepository->update($id, ['total_amount' => $recalculatedTotalAmount]);
                 }
             }
 
@@ -709,45 +726,6 @@ class OrderService
                     $isWalletPayment, // Pass isPaid flag
                     $specialDiscount
                 );
-            }
-
-            // Handle offers sync if provided (before commit)
-            if (isset($data['offers']) || isset($data['offer_ids'])) {
-                $offersData = [];
-                
-                if (isset($data['offers']) && is_array($data['offers'])) {
-                    // New format: [{"offer_id": 10, "quantity": 2}, ...]
-                    foreach ($data['offers'] as $offerData) {
-                        if (isset($offerData['offer_id'])) {
-                            $offersData[] = [
-                                'offer_id' => $offerData['offer_id'],
-                                'quantity' => isset($offerData['quantity']) ? (int) $offerData['quantity'] : 1
-                            ];
-                        }
-                    }
-                } elseif (isset($data['offer_ids']) && is_array($data['offer_ids'])) {
-                    // Old format: [10, 11, 12] - default quantity is 1
-                    foreach ($data['offer_ids'] as $offerId) {
-                        $offersData[] = [
-                            'offer_id' => $offerId,
-                            'quantity' => 1
-                        ];
-                    }
-                }
-                
-                // Validate all offers and prepare for sync
-                $offersToSync = [];
-                foreach ($offersData as $offerData) {
-                    $offer = $this->offerService->validateOffer($offerData['offer_id'], $customerId);
-                    if ($offer) {
-                        $offersToSync[$offer->id] = ['quantity' => $offerData['quantity']];
-                    }
-                }
-                
-                // Sync offers to order with quantities
-                if (!empty($offersToSync)) {
-                    $order->offers()->sync($offersToSync);
-                }
             }
 
             // Online (payment link) orders: settle the difference between what was paid and the new total.
@@ -920,6 +898,46 @@ class OrderService
 
             $payment->update(['status' => Payment::STATUS_CANCELLED, 'paid_at' => null]);
         }
+    }
+
+    /**
+     * Build offers pivot payload for sync from offers / offer_ids request fields.
+     * Empty arrays clear all offers on the order.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<int, array{quantity: int}>
+     */
+    protected function resolveOffersToSync(array $data, mixed $customerId): array
+    {
+        $offersData = [];
+
+        if (isset($data['offers']) && is_array($data['offers'])) {
+            foreach ($data['offers'] as $offerData) {
+                if (isset($offerData['offer_id'])) {
+                    $offersData[] = [
+                        'offer_id' => $offerData['offer_id'],
+                        'quantity' => isset($offerData['quantity']) ? (int) $offerData['quantity'] : 1,
+                    ];
+                }
+            }
+        } elseif (isset($data['offer_ids']) && is_array($data['offer_ids'])) {
+            foreach ($data['offer_ids'] as $offerId) {
+                $offersData[] = [
+                    'offer_id' => $offerId,
+                    'quantity' => 1,
+                ];
+            }
+        }
+
+        $offersToSync = [];
+        foreach ($offersData as $offerData) {
+            $offer = $this->offerService->validateOffer($offerData['offer_id'], $customerId);
+            if ($offer) {
+                $offersToSync[$offer->id] = ['quantity' => max(1, (int) $offerData['quantity'])];
+            }
+        }
+
+        return $offersToSync;
     }
 
     /**
