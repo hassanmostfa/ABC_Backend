@@ -25,6 +25,11 @@ trait ApiResponse
      */
     protected function errorResponse(string $message = 'Error', int $code = 400, $errors = null): JsonResponse
     {
+        // Never pass SQLSTATE / other non-HTTP codes (e.g. 23000) into response()->json().
+        if ($code < 100 || $code > 599) {
+            $code = 500;
+        }
+
         $response = [
             'success' => false,
             'message' => $message

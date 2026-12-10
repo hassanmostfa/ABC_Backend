@@ -803,10 +803,18 @@ class OttuPaymentProcessor
         array $statusResult,
         ?string $receiptId
     ): array {
+        // payments.reference is UNIQUE — never reuse the bare order_number when multiple
+        // Ottu payments exist for the same order (original + difference after edit).
+        $uniqueKey = (string) ($statusResult['track_id']
+            ?? $statusResult['reference_number']
+            ?? $statusResult['payment_id']
+            ?? uniqid('p', true));
+        $reference = $order->order_number . '-' . substr(preg_replace('/\W+/', '', $uniqueKey) ?: uniqid(), 0, 12);
+
         return array_merge([
             'invoice_id' => $invoice->id,
             'customer_id' => $order->customer_id,
-            'reference' => $order->order_number,
+            'reference' => $reference,
             'type' => Payment::TYPE_ORDER,
             'payment_gateway_src' => $order->payment_gateway_src,
             'amount' => $amount,

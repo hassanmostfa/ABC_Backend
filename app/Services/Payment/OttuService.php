@@ -525,10 +525,13 @@ class OttuService
     ): Payment {
         $link = $paymentLink ?? $invoice->payment_link;
 
+        // payments.reference is UNIQUE — difference / regenerated links must not reuse the order_number.
+        $reference = $order->order_number . '-' . substr($sessionId, 0, 12);
+
         $attributes = [
             'invoice_id' => $invoice->id,
             'customer_id' => $order->customer_id,
-            'reference' => $order->order_number,
+            'reference' => $reference,
             'type' => Payment::TYPE_ORDER,
             'payment_gateway_src' => $paymentGatewaySrc ?? $order->payment_gateway_src,
             'amount' => $amount,
