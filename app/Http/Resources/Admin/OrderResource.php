@@ -171,7 +171,9 @@ class OrderResource extends JsonResource
                 ];
             }),
             'payments' => $this->when(
-                $this->relationLoaded('invoice') && $this->invoice && $this->invoice->status === 'paid',
+                $this->relationLoaded('invoice')
+                && $this->invoice
+                && in_array($this->invoice->status, ['paid', 'refunded'], true),
                 fn () => $this->resolvePaymentsForOrderDetails()
             ),
             // Every payment link opened for the order (original + any extra link created by an edit), oldest first.
@@ -224,7 +226,7 @@ class OrderResource extends JsonResource
     }
 
     /**
-     * Gateway payments plus wallet credits from an edit that lowered the order total.
+     * Gateway payments plus approved order refund requests (wallet or Finance).
      *
      * @return list<array<string, mixed>>
      */
@@ -260,30 +262,11 @@ class OrderResource extends JsonResource
             : $this->invoice->refundRequests()->get();
 
         foreach ($refundRequests as $refund) {
-            if (!$this->isWalletEditDifferenceRefund($refund)) {
+            if (!$this->isApprovedOrderRefundForPayments($refund)) {
                 continue;
             }
 
-            $eventAt = $refund->approved_at ?? $refund->created_at;
-
-            $rows->push([
-                'id' => $refund->id,
-                'payment_number' => null,
-                'gateway' => 'wallet',
-                'method' => 'wallet',
-                'amount' => (float) $refund->amount,
-                'bonus_amount' => 0.0,
-                'total_amount' => (float) $refund->amount,
-                'status' => Payment::STATUS_REFUNDED,
-                'paid_at' => \format_datetime_app_tz($eventAt),
-                'track_id' => null,
-                'tran_id' => null,
-                'receipt_id' => null,
-                'kind' => 'edit_wallet_refund',
-                'order_pending_edit_id' => $refund->order_pending_edit_id,
-                'refund_request_id' => $refund->id,
-                '_sort_at' => $eventAt,
-            ]);
+            $rows->push($this->formatRefundRequestAsPaymentRow($refund));
         }
 
         return $rows
@@ -300,11 +283,53 @@ class OrderResource extends JsonResource
             ->all();
     }
 
-    private function isWalletEditDifferenceRefund(RefundRequest $refund): bool
+    private function isApprovedOrderRefundForPayments(RefundRequest $refund): bool
     {
-        return $refund->refund_type === RefundRequest::TYPE_DIFFERENCE
-            && $refund->refund_method === RefundRequest::METHOD_WALLET
-            && $refund->status === RefundRequest::STATUS_APPROVED;
+        if ($refund->status !== RefundRequest::STATUS_APPROVED) {
+            return false;
+        }
+
+        if ($refund->customer_subscription_id !== null) {
+            return false;
+        }
+
+        return (int) $refund->order_id === (int) $this->id;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatRefundRequestAsPaymentRow(RefundRequest $refund): array
+    {
+        $eventAt = $refund->approved_at ?? $refund->created_at;
+        $isWallet = $refund->refund_method === RefundRequest::METHOD_WALLET;
+
+        $kind = match ($refund->refund_type) {
+            RefundRequest::TYPE_FULL => 'order_refund',
+            RefundRequest::TYPE_DIFFERENCE => $isWallet ? 'edit_wallet_refund' : 'edit_finance_refund',
+            default => 'order_refund',
+        };
+
+        return [
+            'id' => $refund->id,
+            'payment_number' => null,
+            'gateway' => $isWallet ? 'wallet' : 'finance',
+            'method' => $isWallet ? 'wallet' : (string) ($refund->refund_method ?: RefundRequest::METHOD_FINANCE),
+            'amount' => (float) $refund->amount,
+            'bonus_amount' => 0.0,
+            'total_amount' => (float) $refund->amount,
+            'status' => Payment::STATUS_REFUNDED,
+            'paid_at' => \format_datetime_app_tz($eventAt),
+            'track_id' => null,
+            'tran_id' => null,
+            'receipt_id' => null,
+            'kind' => $kind,
+            'refund_type' => $refund->refund_type,
+            'refund_method' => $refund->refund_method,
+            'order_pending_edit_id' => $refund->order_pending_edit_id,
+            'refund_request_id' => $refund->id,
+            '_sort_at' => $eventAt,
+        ];
     }
 
     /**
