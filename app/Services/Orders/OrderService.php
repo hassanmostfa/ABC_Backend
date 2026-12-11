@@ -822,7 +822,17 @@ class OrderService
 
             // Reload order with relationships
             $order = $this->orderRepository->findById($id);
-            $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice', 'customerAddress', 'pendingEdit']);
+            $order->load([
+                'customer',
+                'charity',
+                'offers',
+                'items.product',
+                'items.variant',
+                'invoice.payments',
+                'invoice.refundRequests',
+                'customerAddress',
+                'pendingEdit',
+            ]);
 
             if ($paymentAdjustment['type'] === 'payment_required') {
                 $this->dispatchPaymentLinkSmsForOrder($id);
@@ -1873,7 +1883,7 @@ class OrderService
 
             $fresh = $this->orderRepository->findById($orderId);
             if ($fresh) {
-                $fresh->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress']);
+                $fresh->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'invoice.refundRequests', 'customerAddress']);
             }
 
             return [

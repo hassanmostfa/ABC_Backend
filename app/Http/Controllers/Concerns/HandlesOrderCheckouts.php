@@ -62,7 +62,16 @@ trait HandlesOrderCheckouts
         }
 
         if ($entity instanceof Order) {
-            $entity->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice', 'customerAddress']);
+            $entity->load([
+                'customer',
+                'charity',
+                'offers',
+                'items.product',
+                'items.variant',
+                'invoice.payments',
+                'invoice.refundRequests',
+                'customerAddress',
+            ]);
         } else {
             $entity->load(['customer']);
         }

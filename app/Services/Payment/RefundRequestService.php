@@ -142,7 +142,7 @@ class RefundRequestService
         }
 
         $order = $this->orderRepository->findById($orderId);
-        $order?->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy']);
+        $order?->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'invoice.refundRequests', 'customerAddress', 'createdBy']);
 
         return [
             'success' => true,
@@ -206,7 +206,7 @@ class RefundRequestService
         $this->notifyRefundRequestCreated($refundRequest);
 
         $order = $this->orderRepository->findById($order->id);
-        $order?->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy', 'pendingEdit']);
+        $order?->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'invoice.refundRequests', 'customerAddress', 'createdBy', 'pendingEdit']);
 
         return [
             'success' => true,
@@ -315,7 +315,7 @@ class RefundRequestService
 
             $order = $this->orderRepository->findById($orderId);
             if ($order) {
-                $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy']);
+                $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'invoice.refundRequests', 'customerAddress', 'createdBy']);
             }
 
             return [

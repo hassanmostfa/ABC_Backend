@@ -225,7 +225,7 @@ class OrderController extends BaseApiController
             return $this->resourceResponse(new CheckoutAsOrderResource($entity), 'Order retrieved successfully');
         }
 
-        $entity->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy', 'pendingEdit']);
+        $entity->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'invoice.refundRequests', 'customerAddress', 'createdBy', 'pendingEdit']);
 
         return $this->resourceResponse(new OrderResource($entity), 'Order retrieved successfully');
     }
@@ -534,7 +534,7 @@ class OrderController extends BaseApiController
         }
 
         if ($order) {
-            $order->load(['invoice', 'items.product', 'items.variant', 'customer', 'invoice.payments']);
+            $order->load(['invoice', 'items.product', 'items.variant', 'customer', 'invoice.payments', 'invoice.refundRequests']);
         }
 
         return $this->successResponse([
@@ -575,7 +575,7 @@ class OrderController extends BaseApiController
 
         $order = $result['order'] ?? $this->orderRepository->findById($id);
         if ($order) {
-            $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy']);
+            $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'invoice.refundRequests', 'customerAddress', 'createdBy']);
         }
 
         return $this->successResponse([
@@ -661,7 +661,7 @@ class OrderController extends BaseApiController
 
         $fresh = $result['order'] ?? $this->orderRepository->findById($id);
         if ($fresh) {
-            $fresh->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy']);
+            $fresh->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'invoice.refundRequests', 'customerAddress', 'createdBy']);
         }
 
         return $this->successResponse([

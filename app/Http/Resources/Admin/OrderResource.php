@@ -5,6 +5,8 @@ namespace App\Http\Resources\Admin;
 use App\Models\Admin;
 use App\Models\Customer;
 use App\Models\Feedback;
+use App\Models\Payment;
+use App\Models\RefundRequest;
 use App\Traits\CustomerUnreadNotificationsCountTrait;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -170,25 +172,7 @@ class OrderResource extends JsonResource
             }),
             'payments' => $this->when(
                 $this->relationLoaded('invoice') && $this->invoice && $this->invoice->status === 'paid',
-                function () {
-                    $payments = $this->invoice->relationLoaded('payments') ? $this->invoice->payments : $this->invoice->payments()->get();
-                    return $payments->map(function ($payment) {
-                        return [
-                            'id' => $payment->id,
-                            'payment_number' => $payment->payment_number,
-                            'gateway' => $payment->gateway,
-                            'method' => $payment->method,
-                            'amount' => (float) $payment->amount,
-                            'bonus_amount' => (float) ($payment->bonus_amount ?? 0),
-                            'total_amount' => isset($payment->total_amount) ? (float) $payment->total_amount : null,
-                            'status' => $payment->status,
-                            'paid_at' => \format_datetime_app_tz($payment->paid_at),
-                            'track_id' => $payment->track_id,
-                            'tran_id' => $payment->tran_id,
-                            'receipt_id' => $payment->receipt_id,
-                        ];
-                    })->values()->all();
-                }
+                fn () => $this->resolvePaymentsForOrderDetails()
             ),
             // Every payment link opened for the order (original + any extra link created by an edit), oldest first.
             'payment_links' => $this->when(
@@ -237,6 +221,90 @@ class OrderResource extends JsonResource
             'created_at' => \format_datetime_app_tz($this->created_at),
             'updated_at' => \format_datetime_app_tz($this->updated_at),
         ];
+    }
+
+    /**
+     * Gateway payments plus wallet credits from an edit that lowered the order total.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function resolvePaymentsForOrderDetails(): array
+    {
+        $payments = $this->invoice->relationLoaded('payments')
+            ? $this->invoice->payments
+            : $this->invoice->payments()->get();
+
+        $rows = $payments->map(function (Payment $payment) {
+            return [
+                'id' => $payment->id,
+                'payment_number' => $payment->payment_number,
+                'gateway' => $payment->gateway,
+                'method' => $payment->method,
+                'amount' => (float) $payment->amount,
+                'bonus_amount' => (float) ($payment->bonus_amount ?? 0),
+                'total_amount' => isset($payment->total_amount) ? (float) $payment->total_amount : null,
+                'status' => $payment->status,
+                'paid_at' => \format_datetime_app_tz($payment->paid_at),
+                'track_id' => $payment->track_id,
+                'tran_id' => $payment->tran_id,
+                'receipt_id' => $payment->receipt_id,
+                'kind' => $payment->order_pending_edit_id ? 'edit' : 'payment',
+                'order_pending_edit_id' => $payment->order_pending_edit_id,
+                'refund_request_id' => null,
+                '_sort_at' => $payment->paid_at ?? $payment->created_at,
+            ];
+        });
+
+        $refundRequests = $this->invoice->relationLoaded('refundRequests')
+            ? $this->invoice->refundRequests
+            : $this->invoice->refundRequests()->get();
+
+        foreach ($refundRequests as $refund) {
+            if (!$this->isWalletEditDifferenceRefund($refund)) {
+                continue;
+            }
+
+            $eventAt = $refund->approved_at ?? $refund->created_at;
+
+            $rows->push([
+                'id' => $refund->id,
+                'payment_number' => null,
+                'gateway' => 'wallet',
+                'method' => 'wallet',
+                'amount' => (float) $refund->amount,
+                'bonus_amount' => 0.0,
+                'total_amount' => (float) $refund->amount,
+                'status' => Payment::STATUS_REFUNDED,
+                'paid_at' => \format_datetime_app_tz($eventAt),
+                'track_id' => null,
+                'tran_id' => null,
+                'receipt_id' => null,
+                'kind' => 'edit_wallet_refund',
+                'order_pending_edit_id' => $refund->order_pending_edit_id,
+                'refund_request_id' => $refund->id,
+                '_sort_at' => $eventAt,
+            ]);
+        }
+
+        return $rows
+            ->sortBy(fn (array $row) => [
+                ($row['_sort_at'] ?? null)?->getTimestamp() ?? 0,
+                (int) ($row['id'] ?? 0),
+            ])
+            ->map(function (array $row) {
+                unset($row['_sort_at']);
+
+                return $row;
+            })
+            ->values()
+            ->all();
+    }
+
+    private function isWalletEditDifferenceRefund(RefundRequest $refund): bool
+    {
+        return $refund->refund_type === RefundRequest::TYPE_DIFFERENCE
+            && $refund->refund_method === RefundRequest::METHOD_WALLET
+            && $refund->status === RefundRequest::STATUS_APPROVED;
     }
 
     /**
