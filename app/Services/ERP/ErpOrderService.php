@@ -1759,10 +1759,14 @@ class ErpOrderService
     {
         $userNote = trim((string) ($order->note ?? ''));
         if ($userNote !== '') {
-            $userNote = $this->rewriteCashOnDeliveryToOnlinePaymentWording($userNote, $order);
+            $userNote = $this->rewriteCashOnDeliveryToOnlinePaymentWordingForErp($userNote, $order);
             if ($userNote !== '') {
                 $parts[] = $this->noteField('ملاحظة', $userNote);
             }
+        }
+
+        if (strtolower(trim((string) ($order->payment_method ?? ''))) === 'online_link') {
+            $parts = $this->stripErpPaymentLinesFromNoteParts($parts);
         }
 
         $paymentType = $this->resolvePaymentType($order);
@@ -1772,13 +1776,13 @@ class ErpOrderService
 
         $notes = implode("\n", array_filter($parts));
 
-        return $this->rewriteCashOnDeliveryToOnlinePaymentWording($notes, $order);
+        return $this->rewriteCashOnDeliveryToOnlinePaymentWordingForErp($notes, $order);
     }
 
     /**
-     * Cash orders switched to online_link still may mention COD in order.note or legacy ERP note lines.
+     * ERP Notes only: cash-on-delivery wording → online payment link after method changes to online_link.
      */
-    public function rewriteCashOnDeliveryToOnlinePaymentWording(string $text, Order $order): string
+    private function rewriteCashOnDeliveryToOnlinePaymentWordingForErp(string $text, Order $order): string
     {
         if (strtolower(trim((string) ($order->payment_method ?? ''))) !== 'online_link') {
             return $text;
@@ -1794,26 +1798,41 @@ class ErpOrderService
             return $text;
         }
 
-        $cashPaymentLine = 'الدفع: نقدي';
         $onlinePaymentLine = 'الدفع: ' . $online;
 
         $patterns = [
+            '/^الدفع\s*:\s*نقدي\s*$/mu' => $onlinePaymentLine,
+            '/^الدفع\s*:\s*نقداً\s*$/mu' => $onlinePaymentLine,
+            '/^الدفع\s*:\s*إلكتروني\s*$/mu' => $onlinePaymentLine,
             '/cash\s*on\s*delivery/iu' => $online,
             '/\bcod\b/iu' => $online,
             '/\bcash\b/iu' => $online,
             '/كاش/u' => $online,
+            '/نقداً/u' => $online,
             '/الدفع\s*عند\s*الاستلام/u' => $online,
-            '/'.preg_quote($cashPaymentLine, '/').'/u' => $onlinePaymentLine,
+            '/الدفع\s*عند\s*التوصيل/u' => $online,
+            '/نقد\s*عند\s*الاستلام/u' => $online,
+            '/نقد\s*عند\s*التوصيل/u' => $online,
+            '/الدفع\s*:\s*نقدي/u' => $onlinePaymentLine,
         ];
 
         foreach ($patterns as $pattern => $replacement) {
             $text = preg_replace($pattern, $replacement, $text) ?? $text;
         }
 
-        // Standalone "نقدي" on a payment line (avoid rewriting unrelated words when possible).
-        $text = preg_replace('/^الدفع\s*:\s*نقدي\s*$/mu', $onlinePaymentLine, $text) ?? $text;
-
         return trim($text);
+    }
+
+    /**
+     * @param  list<string>  $parts
+     * @return list<string>
+     */
+    private function stripErpPaymentLinesFromNoteParts(array $parts): array
+    {
+        return array_values(array_filter(
+            $parts,
+            fn (string $part) => !preg_match('/^الدفع\s*:/u', trim($part))
+        ));
     }
 
     private function noteField(string $label, string $value): string
@@ -1893,7 +1912,7 @@ class ErpOrderService
         }
 
         if ($method === 'online_link') {
-            return 'إلكتروني';
+            return 'دفع إلكتروني';
         }
 
         if ($method === 'credit') {
