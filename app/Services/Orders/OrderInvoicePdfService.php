@@ -18,10 +18,6 @@ class OrderInvoicePdfService
      */
     public function unavailableMessage(Order $order): ?string
     {
-        if ($order->status !== 'completed') {
-            return 'Invoice PDF is available only for completed orders.';
-        }
-
         if (! $order->invoice) {
             return 'This order has no invoice.';
         }

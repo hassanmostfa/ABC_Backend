@@ -134,7 +134,7 @@ class OrderController extends BaseApiController
     }
 
     /**
-     * Download the customer's completed order invoice and line items as a PDF.
+     * Download the customer's order invoice and line items as a PDF.
      */
     public function downloadInvoice(int $id): Response|JsonResponse
     {
@@ -157,7 +157,7 @@ class OrderController extends BaseApiController
         }
 
         if (!$entity instanceof Order) {
-            return $this->errorResponse('Invoice PDF is available only for completed orders.', 422);
+            return $this->errorResponse('Invoice PDF is available only for placed orders.', 422);
         }
 
         return $this->downloadCompletedOrderInvoice($entity);

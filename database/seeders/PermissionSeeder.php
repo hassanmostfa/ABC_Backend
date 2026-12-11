@@ -43,6 +43,8 @@ class PermissionSeeder extends Seeder
                 'sort_order' => 0,
                 'items' => [
                     ['name' => 'Orders', 'slug' => 'orders', 'sort_order' => 0],
+                    ['name' => 'Edit Orders', 'slug' => 'order_edit', 'sort_order' => 3],
+                    ['name' => 'Recreate Orders', 'slug' => 'order_recreate', 'sort_order' => 4],
                     ['name' => 'Special Orders', 'slug' => 'special_orders', 'sort_order' => 0],
                     ['name' => 'Special Order Confirmations', 'slug' => 'special_order_confirmations', 'sort_order' => 0],
                     ['name' => 'Special Order Approvals', 'slug' => 'special_order_approvals', 'sort_order' => 0],

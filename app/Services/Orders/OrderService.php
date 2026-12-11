@@ -526,6 +526,20 @@ class OrderService
             if ($requestedGatewaySrc !== null) {
                 $orderData['payment_gateway_src'] = $requestedGatewaySrc;
             }
+            if (
+                $paymentMethodForOrder === 'online_link'
+                && strtolower(trim((string) ($currentOrder->payment_method ?? ''))) === 'cash'
+            ) {
+                $note = array_key_exists('note', $orderData)
+                    ? trim((string) ($orderData['note'] ?? ''))
+                    : trim((string) ($currentOrder->note ?? ''));
+                if ($note !== '') {
+                    $preview = $currentOrder->replicate();
+                    $preview->payment_method = 'online_link';
+                    $orderData['note'] = app(ErpOrderService::class)
+                        ->rewriteCashOnDeliveryToOnlinePaymentWording($note, $preview);
+                }
+            }
             if (!empty($orderData)) {
                 $order = $this->orderRepository->update($id, $orderData);
             } else {
@@ -1856,10 +1870,18 @@ class OrderService
 
         DB::beginTransaction();
         try {
-            $this->orderRepository->update($orderId, [
+            $updateFields = [
                 'payment_method' => 'online_link',
                 'payment_gateway_src' => $paymentGatewaySrc,
-            ]);
+            ];
+            $note = trim((string) ($order->note ?? ''));
+            if ($note !== '') {
+                $preview = $order->replicate();
+                $preview->payment_method = 'online_link';
+                $updateFields['note'] = app(ErpOrderService::class)
+                    ->rewriteCashOnDeliveryToOnlinePaymentWording($note, $preview);
+            }
+            $this->orderRepository->update($orderId, $updateFields);
 
             $order = Order::with(['customer', 'items', 'invoice'])->find($orderId);
             if (!$order || !$order->invoice) {

@@ -231,7 +231,7 @@ class OrderController extends BaseApiController
     }
 
     /**
-     * Download the completed order's invoice and line items as a PDF.
+     * Download the order invoice and line items as a PDF.
      */
     public function downloadInvoice(int $id): Response|JsonResponse
     {

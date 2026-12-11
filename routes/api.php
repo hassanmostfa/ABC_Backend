@@ -345,12 +345,12 @@ Route::middleware(['auth:sanctum', 'special-order.portal'])->prefix('admin')->gr
       Route::controller(OrderController::class)->prefix('orders')->group(function () {
          Route::get('/', 'index')->middleware('admin.permission:orders,view');
          Route::post('/', 'store')->middleware(['admin.permission:orders,add', 'customer.account.completed']);
-         Route::post('/recreate-cash', 'recreateCash')->middleware(['admin.permission:orders,add', 'customer.account.completed']);
+         Route::post('/recreate-cash', 'recreateCash')->middleware(['admin.permission:order_recreate|orders,add', 'customer.account.completed']);
          Route::patch('/bulk-status', 'bulkUpdateStatus')->middleware('admin.permission:orders,edit');
          Route::post('/sync-erp-status', 'syncAllErpStatuses')->middleware('admin.permission:orders,edit');
          Route::get('/{id}', 'show')->middleware('admin.permission:orders,view');
          Route::get('/{id}/invoice-pdf', 'downloadInvoice')->middleware('admin.permission:orders,view');
-         Route::put('/{id}', 'update')->middleware(['admin.permission:orders,edit', 'prevent.update.completed.order']);
+         Route::put('/{id}', 'update')->middleware(['admin.permission:order_edit|orders,edit', 'prevent.update.completed.order']);
          Route::patch('/{id}/cancel', 'cancel')->middleware('admin.permission:orders,edit');
          Route::post('/{id}/regenerate-payment-link', 'regeneratePaymentLink')->middleware('admin.permission:orders,edit');
          Route::post('/{id}/refund-difference', 'refundDifference')->middleware('admin.permission:orders,edit');
