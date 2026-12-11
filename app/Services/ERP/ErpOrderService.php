@@ -230,6 +230,7 @@ class ErpOrderService
             'PaymentMethodTypeID' => $this->resolvePaymentMethodTypeId($order),
             'Salesmode'           => $this->resolveSalesMode($order),
             'OrderStatusID'       => $statusId,
+            ...$this->resolveOrderHeaderTotals($order),
             'allItems'            => $this->buildItems($order),
         ];
     }
@@ -1500,30 +1501,42 @@ class ErpOrderService
      */
     private function buildPayload(Order $order): array
     {
-        $invoice      = $order->invoice;
-        $deliveryFee  = $invoice ? (float) $invoice->delivery_fee : 0.00;
         $orderDate    = $order->created_at ? $order->created_at->toDateString() : now()->toDateString();
         $deliveryDate = $order->delivery_date ? $order->delivery_date->toDateString() : $orderDate;
-
-        $amountDue      = $invoice ? (float) $invoice->amount_due : 0.00;
-        $taxAmount      = $invoice ? (float) $invoice->tax_amount : 0.00;
 
         return [
             'OrderNumber'   => $order->order_number,
             'OrderDate'     => $orderDate,
             'DeliveryDate'  => $deliveryDate,
-            'DeliveryValue' => $this->formatErpPrice($deliveryFee),
             'CustomerCode'  => $this->resolveCustomerCode($order),
             'EmployeeCode'  => $this->resolveEmployeeCode($order),
             'LPO'           => $this->resolveLpo($order),
             'Notes'         => $this->resolveNotes($order),
             'PaymentMethodTypeID' => $this->resolvePaymentMethodTypeId($order),
             'Salesmode'     => $this->resolveSalesMode($order),
+            ...$this->resolveOrderHeaderTotals($order),
+            'allItems'      => $this->buildItems($order),
+        ];
+    }
+
+    /**
+     * Header totals from the order invoice (SendOrder and EditOrder).
+     *
+     * @return array{DeliveryValue: float, NetTotal: float, GrossTotal: float, TotalTax: float, TotalDiscount: float}
+     */
+    private function resolveOrderHeaderTotals(Order $order): array
+    {
+        $invoice     = $order->invoice;
+        $deliveryFee = $invoice ? (float) $invoice->delivery_fee : 0.00;
+        $amountDue   = $invoice ? (float) $invoice->amount_due : 0.00;
+        $taxAmount   = $invoice ? (float) $invoice->tax_amount : 0.00;
+
+        return [
+            'DeliveryValue' => $this->formatErpPrice($deliveryFee),
             'NetTotal'      => $this->formatErpPrice($amountDue - $taxAmount),
             'GrossTotal'    => $this->formatErpPrice($amountDue),
             'TotalTax'      => $this->formatErpPrice($taxAmount),
             'TotalDiscount' => $this->formatErpPrice(0),
-            'allItems'      => $this->buildItems($order),
         ];
     }
 
