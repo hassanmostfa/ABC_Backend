@@ -1605,22 +1605,17 @@ class ErpOrderService
             ? $invoice->payments
             : $invoice->payments()->get();
 
-        $completed = $payments->where('status', 'completed')->sortByDesc('id');
-        $withTrackId = $completed->first(function ($p) {
-            $t = $p->track_id ?? null;
+        // An order paid through more than one link (e.g. extra payment after an edit) sends every
+        // reference oldest first: "first - second".
+        $trackIds = $payments
+            ->where('status', 'completed')
+            ->sortBy('id')
+            ->map(fn ($p) => trim((string) ($p->track_id ?? '')))
+            ->filter(fn (string $t) => $t !== '')
+            ->unique()
+            ->values();
 
-            return $t !== null && $t !== '';
-        });
-
-        if ($withTrackId) {
-            return (string) $withTrackId->track_id;
-        }
-
-        $latest = $completed->first();
-
-        return $latest && $latest->track_id !== null && $latest->track_id !== ''
-            ? (string) $latest->track_id
-            : '';
+        return $trackIds->implode(' - ');
     }
 
     /**

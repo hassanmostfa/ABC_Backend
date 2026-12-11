@@ -349,10 +349,12 @@ Route::middleware(['auth:sanctum', 'special-order.portal'])->prefix('admin')->gr
          Route::patch('/bulk-status', 'bulkUpdateStatus')->middleware('admin.permission:orders,edit');
          Route::post('/sync-erp-status', 'syncAllErpStatuses')->middleware('admin.permission:orders,edit');
          Route::get('/{id}', 'show')->middleware('admin.permission:orders,view');
+         Route::get('/{id}/invoice-pdf', 'downloadInvoice')->middleware('admin.permission:orders,view');
          Route::put('/{id}', 'update')->middleware(['admin.permission:orders,edit', 'prevent.update.completed.order']);
          Route::patch('/{id}/cancel', 'cancel')->middleware('admin.permission:orders,edit');
          Route::post('/{id}/regenerate-payment-link', 'regeneratePaymentLink')->middleware('admin.permission:orders,edit');
          Route::post('/{id}/refund-difference', 'refundDifference')->middleware('admin.permission:orders,edit');
+         Route::post('/{id}/cancel-pending-edit', 'cancelPendingEdit')->middleware('admin.permission:orders,edit');
          Route::post('/{id}/sync-payment', 'syncPayment')->middleware('admin.permission:orders,edit');
          Route::post('/{id}/resend-to-erp', 'resendToErp')->middleware('admin.permission:orders,edit');
          Route::get('/{id}/erp-status', 'getErpStatus')->middleware('admin.permission:orders,view');
@@ -667,6 +669,7 @@ Route::middleware('api.auth')->prefix('mobile/orders')->group(function () {
    Route::post('/', [MobileOrderController::class, 'store'])->middleware('customer.account.completed');
    Route::get('/', [MobileOrderController::class, 'index']);
    Route::get('/{id}', [MobileOrderController::class, 'show']);
+   Route::get('/{id}/invoice-pdf', [MobileOrderController::class, 'downloadInvoice']);
    Route::patch('/{id}/cancel', [MobileOrderController::class, 'cancel']);
    Route::post('/{id}/regenerate-payment-link', [MobileOrderController::class, 'regeneratePaymentLink']);
    Route::post('/{id}/sync-payment', [MobileOrderController::class, 'syncPayment']);
@@ -677,6 +680,7 @@ Route::middleware('api.auth')->prefix('web/orders')->group(function () {
    Route::post('/', [WebOrderController::class, 'store'])->middleware('customer.account.completed');
    Route::get('/', [WebOrderController::class, 'index']);
    Route::get('/{id}', [WebOrderController::class, 'show']);
+   Route::get('/{id}/invoice-pdf', [WebOrderController::class, 'downloadInvoice']);
    Route::patch('/{id}/cancel', [WebOrderController::class, 'cancel']);
    Route::post('/{id}/regenerate-payment-link', [WebOrderController::class, 'regeneratePaymentLink']);
    Route::post('/{id}/sync-payment', [WebOrderController::class, 'syncPayment']);

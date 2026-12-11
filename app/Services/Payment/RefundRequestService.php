@@ -3,11 +3,13 @@
 namespace App\Services\Payment;
 
 use App\Models\Order;
+use App\Models\OrderPendingEdit;
 use App\Models\RefundRequest;
 use App\Repositories\Invoices\InvoiceRepositoryInterface;
 use App\Repositories\Orders\OrderRepositoryInterface;
 use App\Models\Invoice;
 use App\Services\Orders\OrderCancellationService;
+use App\Services\Orders\OrderService;
 use App\Services\Wallet\WalletService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -50,6 +52,32 @@ class RefundRequestService
 
         if (!$order->customer_id) {
             return ['success' => false, 'message' => 'Order has no customer to refund.'];
+        }
+
+        // An edit parked for this decision: nothing was changed yet.
+        $pendingEdit = OrderPendingEdit::query()
+            ->where('order_id', $orderId)
+            ->whereIn('status', [OrderPendingEdit::STATUS_AWAITING_DECISION, OrderPendingEdit::STATUS_AWAITING_REFUND])
+            ->orderByDesc('id')
+            ->first();
+
+        if ($pendingEdit?->status === OrderPendingEdit::STATUS_AWAITING_REFUND) {
+            return ['success' => false, 'message' => 'A refund request for this edit is already waiting for approval.'];
+        }
+
+        if ($pendingEdit && $createRefundRequest) {
+            return $this->requestRefundForPendingEdit($order, $pendingEdit, $reason);
+        }
+
+        if ($pendingEdit) {
+            // Wallet: the edit applies now, then the difference below is credited to the wallet.
+            $applied = app(OrderService::class)->applyPendingEdit(
+                $pendingEdit->id,
+                [OrderPendingEdit::STATUS_AWAITING_DECISION]
+            );
+            if (!$applied['success']) {
+                return ['success' => false, 'message' => $applied['message']];
+            }
         }
 
         try {
@@ -121,6 +149,68 @@ class RefundRequestService
             'message' => $createRefundRequest
                 ? 'Refund request for the difference was sent to Finance.'
                 : 'The difference was returned to the customer wallet.',
+            'order' => $order,
+            'refund_request' => $refundRequest,
+            'amount' => $overpaid,
+        ];
+    }
+
+    /**
+     * Send the overpaid difference to Finance and keep the edit parked: it is applied when the
+     * request is approved and dropped when it is rejected.
+     *
+     * @return array{success: bool, message: string, order?: Order, refund_request?: RefundRequest, amount?: float}
+     */
+    protected function requestRefundForPendingEdit(Order $order, OrderPendingEdit $pendingEdit, ?string $reason): array
+    {
+        try {
+            DB::beginTransaction();
+
+            $invoice = Invoice::query()->where('order_id', $order->id)->lockForUpdate()->first();
+            $lockedEdit = OrderPendingEdit::query()->whereKey($pendingEdit->id)->lockForUpdate()->first();
+
+            if (!$invoice || !$lockedEdit || $lockedEdit->status !== OrderPendingEdit::STATUS_AWAITING_DECISION) {
+                DB::rollBack();
+
+                return ['success' => false, 'message' => 'There is no edit waiting for a refund decision on this order.'];
+            }
+
+            $overpaid = round($invoice->netPaidAmount() - (float) $lockedEdit->new_amount_due, 3);
+            if ($overpaid <= 0.0005) {
+                DB::rollBack();
+
+                return ['success' => false, 'message' => 'There is no overpaid amount to refund for this order.'];
+            }
+
+            $refundRequest = RefundRequest::create([
+                'order_id' => $order->id,
+                'invoice_id' => $invoice->id,
+                'order_pending_edit_id' => $lockedEdit->id,
+                'customer_id' => $order->customer_id,
+                'amount' => $overpaid,
+                'refund_type' => RefundRequest::TYPE_DIFFERENCE,
+                'refund_method' => RefundRequest::METHOD_FINANCE,
+                'status' => RefundRequest::STATUS_PENDING,
+                'reason' => $reason ?: 'Order edited: new total is lower than the amount paid.',
+            ]);
+
+            $lockedEdit->update(['status' => OrderPendingEdit::STATUS_AWAITING_REFUND]);
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            throw $e;
+        }
+
+        $refundRequest->load(['order', 'customer']);
+        $this->notifyRefundRequestCreated($refundRequest);
+
+        $order = $this->orderRepository->findById($order->id);
+        $order?->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy', 'pendingEdit']);
+
+        return [
+            'success' => true,
+            'message' => 'Refund request for the difference was sent to Finance. The order edit is applied once it is approved; if it is rejected the order stays as it is.',
             'order' => $order,
             'refund_request' => $refundRequest,
             'amount' => $overpaid,
@@ -330,6 +420,19 @@ class RefundRequestService
             return ['success' => false, 'message' => 'Refund request is already processed'];
         }
 
+        // The order edit held back for this request is applied first; if it cannot be, the request stays pending.
+        $editApplied = false;
+        if ($refundRequest->isDifferenceRefund() && $refundRequest->order_pending_edit_id) {
+            $applied = app(OrderService::class)->applyPendingEdit(
+                (int) $refundRequest->order_pending_edit_id,
+                [OrderPendingEdit::STATUS_AWAITING_REFUND]
+            );
+            if (!$applied['success']) {
+                return ['success' => false, 'message' => $applied['message']];
+            }
+            $editApplied = true;
+        }
+
         try {
             DB::beginTransaction();
 
@@ -381,6 +484,7 @@ class RefundRequestService
                 'success' => true,
                 'message' => match (true) {
                     $refundRequest->isSubscriptionRefund() => 'Subscription refund approved. Pending orders cancelled. Refund the amount manually.',
+                    $refundRequest->isDifferenceRefund() && $editApplied => 'Refund of the order difference approved and the order edit was applied. Refund the amount manually.',
                     $refundRequest->isDifferenceRefund() => 'Refund of the order difference approved. Refund the amount manually.',
                     default => 'Refund approved and order cancelled. Refund the amount manually.',
                 },
@@ -423,7 +527,18 @@ class RefundRequestService
                 if ($customerSubscription && $customerSubscription->status === 'pending_cancellation') {
                     $customerSubscription->update(['status' => 'active']);
                 }
-            } elseif (!$refundRequest->isDifferenceRefund()) {
+            } elseif ($refundRequest->isDifferenceRefund()) {
+                // Rejected: the held-back edit is dropped and the order stays exactly as it was.
+                if ($refundRequest->order_pending_edit_id) {
+                    OrderPendingEdit::query()
+                        ->whereKey($refundRequest->order_pending_edit_id)
+                        ->where('status', OrderPendingEdit::STATUS_AWAITING_REFUND)
+                        ->update([
+                            'status' => OrderPendingEdit::STATUS_CANCELLED,
+                            'failure_reason' => 'Refund request rejected.',
+                        ]);
+                }
+            } else {
                 $order = $refundRequest->order;
                 if ($order && $order->status === 'refund') {
                     $this->orderRepository->update($order->id, ['status' => 'pending']);

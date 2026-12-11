@@ -190,6 +190,11 @@ class OrderResource extends JsonResource
                     })->values()->all();
                 }
             ),
+            // Every payment link opened for the order (original + any extra link created by an edit), oldest first.
+            'payment_links' => $this->when(
+                $this->relationLoaded('invoice') && $this->invoice,
+                fn () => $this->resolvePaymentLinks()
+            ),
             'delivery' => $this->whenLoaded('delivery', function () {
                 return [
                     'id' => $this->delivery->id,
@@ -208,9 +213,65 @@ class OrderResource extends JsonResource
                 !empty($this->payment_link ?? null),
                 $this->payment_link ?? null
             ),
+            // Edit waiting for its payment link; the fields above still show the order before that edit.
+            'pending_edit' => $this->whenLoaded('pendingEdit', function () {
+                $edit = $this->pendingEdit;
+                if (!$edit) {
+                    return null;
+                }
+
+                return [
+                    'id' => $edit->id,
+                    'status' => $edit->status,
+                    'previous_payment_method' => $edit->previous_payment_method,
+                    'previous_amount_due' => (float) $edit->previous_amount_due,
+                    'new_amount_due' => (float) $edit->new_amount_due,
+                    'amount_to_pay' => (float) $edit->amount_to_pay,
+                    'payment_gateway_src' => $edit->payment_gateway_src,
+                    'payment_link' => $edit->payment_link,
+                    'failure_reason' => $edit->failure_reason,
+                    'paid_at' => \format_datetime_app_tz($edit->paid_at),
+                    'created_at' => \format_datetime_app_tz($edit->created_at),
+                ];
+            }),
             'created_at' => \format_datetime_app_tz($this->created_at),
             'updated_at' => \format_datetime_app_tz($this->updated_at),
         ];
+    }
+
+    /**
+     * Online payment links of the order. Cancelled (replaced) links are left out.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function resolvePaymentLinks(): array
+    {
+        $payments = $this->invoice->relationLoaded('payments')
+            ? $this->invoice->payments
+            : $this->invoice->payments()->get();
+
+        return $payments
+            ->filter(fn ($payment) => $payment->gateway === 'ottu'
+                && $payment->status !== \App\Models\Payment::STATUS_CANCELLED
+                && !empty($payment->payment_link))
+            ->sortBy('id')
+            ->values()
+            ->map(fn ($payment, $index) => [
+                'sequence' => $index + 1,
+                'id' => $payment->id,
+                'payment_number' => $payment->payment_number,
+                // initial = the link created with the order; edit = link created by an order edit
+                'kind' => $payment->order_pending_edit_id ? 'edit' : 'initial',
+                'order_pending_edit_id' => $payment->order_pending_edit_id,
+                'payment_link' => $payment->payment_link,
+                'payment_gateway_src' => $payment->payment_gateway_src,
+                'amount' => (float) $payment->amount,
+                'status' => $payment->status,
+                'track_id' => $payment->track_id,
+                'paid_at' => \format_datetime_app_tz($payment->paid_at),
+                'created_at' => \format_datetime_app_tz($payment->created_at),
+            ])
+            ->all();
     }
 
     private function resolveCreatedBy(): ?array

@@ -94,6 +94,21 @@ class Order extends Model
         return $this->hasOne(Invoice::class);
     }
 
+    public function pendingEdits()
+    {
+        return $this->hasMany(OrderPendingEdit::class);
+    }
+
+    /**
+     * Latest edit still waiting for payment (or paid but not applied yet).
+     */
+    public function pendingEdit()
+    {
+        return $this->hasOne(OrderPendingEdit::class)->ofMany(['id' => 'max'], function ($query) {
+            $query->whereIn('status', OrderPendingEdit::OPEN_STATUSES);
+        });
+    }
+
     public function customerAddress()
     {
         return $this->belongsTo(CustomerAddress::class, 'customer_address_id');

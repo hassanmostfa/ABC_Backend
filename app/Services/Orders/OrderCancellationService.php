@@ -3,6 +3,7 @@
 namespace App\Services\Orders;
 
 use App\Jobs\DispatchErpOrderJob;
+use App\Models\OrderPendingEdit;
 use App\Repositories\Orders\OrderRepositoryInterface;
 use App\Repositories\Invoices\InvoiceRepositoryInterface;
 use App\Services\ERP\ErpOrderService;
@@ -71,6 +72,19 @@ class OrderCancellationService
                 'success' => false,
                 'message' => 'Order has a pending refund. Approve or reject the refund request instead.',
             ];
+        }
+
+        try {
+            app(OrderPendingEditService::class)->cancelOpen(
+                $orderId,
+                'Order cancelled.',
+                OrderPendingEdit::CANCELLABLE_STATUSES
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Failed to cancel pending edit while cancelling order', [
+                'order_id' => $orderId,
+                'message' => $e->getMessage(),
+            ]);
         }
 
         try {

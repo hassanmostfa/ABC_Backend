@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Api\Web\orders;
 
 use App\Exceptions\PendingOnlineInvoiceException;
 use App\Http\Controllers\Api\BaseApiController;
+use App\Http\Controllers\Concerns\DownloadsOrderInvoice;
 use App\Http\Controllers\Concerns\HandlesOrderCheckouts;
 use App\Http\Requests\Web\StoreOrderRequest;
 use App\Http\Resources\Admin\OrderResource;
 use App\Http\Resources\CheckoutAsOrderResource;
 use App\Http\Resources\Admin\RefundRequestResource;
+use App\Models\Order;
 use App\Models\Setting;
 use App\Repositories\Orders\OrderRepositoryInterface;
 use App\Services\Orders\OrderCancellationService;
@@ -17,10 +19,12 @@ use App\Support\DeviceId;
 use App\Jobs\SendOrderCreatedNotificationsJob;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 
 class OrderController extends BaseApiController
 {
+    use DownloadsOrderInvoice;
     use HandlesOrderCheckouts;
 
     public function __construct(
@@ -106,6 +110,36 @@ class OrderController extends BaseApiController
         }
 
         return $this->resourceResponse($this->orderResponseFromEntity($entity), 'Order retrieved successfully');
+    }
+
+    /**
+     * Download the customer's completed order invoice and line items as a PDF.
+     */
+    public function downloadInvoice(int $id): Response|JsonResponse
+    {
+        $customer = Auth::guard('sanctum')->user();
+
+        if (!$customer) {
+            return $this->unauthorizedResponse('No authenticated customer found');
+        }
+
+        $entity = $this->authorizeCheckoutOrOrder($id, $customer->id);
+
+        if (!$entity) {
+            $checkout = $this->checkoutResolver()->findCheckout($id);
+            $order = $this->checkoutResolver()->findOrder($id);
+            if (!$checkout && !$order) {
+                return $this->notFoundResponse('Order not found');
+            }
+
+            return $this->unauthorizedResponse('You do not have permission to view this order');
+        }
+
+        if (!$entity instanceof Order) {
+            return $this->errorResponse('Invoice PDF is available only for completed orders.', 422);
+        }
+
+        return $this->downloadCompletedOrderInvoice($entity);
     }
 
     public function index(Request $request): JsonResponse

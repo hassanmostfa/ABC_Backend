@@ -7,12 +7,15 @@ use App\Models\CustomerSubscription;
 use App\Models\Invoice;
 use App\Models\Order;
 use App\Models\OrderCheckout;
+use App\Models\OrderPendingEdit;
 use App\Models\Payment;
 use App\Models\ServiceCheckout;
 use App\Models\ServiceVoucher;
 use App\Models\SubscriptionCheckout;
 use App\Repositories\Orders\OrderRepositoryInterface;
 use App\Services\Orders\OrderCheckoutService;
+use App\Services\Orders\OrderPendingEditService;
+use App\Services\Orders\OrderService;
 use App\Services\Services\ServicePurchaseService;
 use App\Services\Subscription\SubscriptionPurchaseService;
 use App\Support\PaymentCreatorResolver;
@@ -35,6 +38,12 @@ class OttuPaymentProcessor
     public function syncOrderPayment(Order $order, ?string $sessionIdOverride = null, bool $requireGatewayStatus = true): array
     {
         $order->load(['invoice.payments']);
+
+        // An edit waiting for its own link takes priority: the order (possibly still cash) is untouched until it is paid.
+        $pendingEdit = app(OrderPendingEditService::class)->findAwaitingPayment($order->id);
+        if ($pendingEdit) {
+            return $this->syncPendingEditPayment($order, $pendingEdit, $sessionIdOverride, $requireGatewayStatus);
+        }
 
         if ($order->payment_method !== 'online_link') {
             return ['success' => false, 'message' => 'Order is not an online payment order.'];
@@ -159,6 +168,268 @@ class OttuPaymentProcessor
     }
 
     /**
+     * Poll Ottu for the link of an edit that is waiting for payment; when paid, record it and apply the edit.
+     * A paid edit that could not be applied earlier is retried.
+     *
+     * @return array{success: bool, message: string, invoice_status?: string, payment_status?: string, pending_edit_status?: string, gateway_status_raw?: mixed, gateway_status_required?: bool, gateway_status_ignored?: bool}
+     */
+    protected function syncPendingEditPayment(
+        Order $order,
+        OrderPendingEdit $pendingEdit,
+        ?string $sessionIdOverride,
+        bool $requireGatewayStatus
+    ): array {
+        if ($pendingEdit->isPaid()) {
+            $applyResult = app(OrderService::class)->applyPendingEdit($pendingEdit->id);
+
+            return [
+                'success' => $applyResult['success'],
+                'message' => $applyResult['message'],
+                'invoice_status' => $order->invoice?->fresh()?->status,
+                'payment_status' => Payment::STATUS_COMPLETED,
+                'pending_edit_status' => $pendingEdit->fresh()?->status,
+                'gateway_status_required' => $requireGatewayStatus,
+                'gateway_status_ignored' => false,
+            ];
+        }
+
+        $payment = Payment::query()
+            ->where('order_pending_edit_id', $pendingEdit->id)
+            ->where('status', '!=', Payment::STATUS_CANCELLED)
+            ->orderByDesc('id')
+            ->first();
+        if (!$payment) {
+            return ['success' => false, 'message' => 'No payment link found for the pending edit of this order.'];
+        }
+
+        $sessionId = $sessionIdOverride ?: ($pendingEdit->ottu_session_id ?: $payment->track_id);
+        $fallbackAmount = (float) $pendingEdit->amount_to_pay;
+        $gatewayStatusIgnored = false;
+
+        if ($sessionId === null || $sessionId === '') {
+            if ($requireGatewayStatus) {
+                return ['success' => false, 'message' => 'No Ottu session found for the pending edit of this order.'];
+            }
+
+            $sessionId = (string) $payment->track_id;
+            $statusResult = $this->forceGatewaySuccess([
+                'gateway_status_raw' => null,
+                'is_success' => false,
+                'is_failed' => false,
+                'amount' => $fallbackAmount,
+                'track_id' => $sessionId,
+                'requested_order_id' => $order->order_number,
+            ], $fallbackAmount);
+            $gatewayStatusIgnored = true;
+        } else {
+            try {
+                $statusResult = $this->ottuService->getPaymentStatusWithRetries((string) $sessionId);
+            } catch (\Exception $e) {
+                if ($requireGatewayStatus) {
+                    return ['success' => false, 'message' => 'Could not verify payment with Ottu: ' . $e->getMessage()];
+                }
+
+                $statusResult = $this->forceGatewaySuccess([
+                    'gateway_status_raw' => $e->getMessage(),
+                    'is_success' => false,
+                    'is_failed' => true,
+                    'amount' => $fallbackAmount,
+                    'track_id' => $sessionId,
+                    'requested_order_id' => $order->order_number,
+                ], $fallbackAmount);
+                $gatewayStatusIgnored = true;
+            }
+        }
+
+        if (!$gatewayStatusIgnored && !($statusResult['is_success'] ?? false)) {
+            if ($requireGatewayStatus) {
+                return [
+                    'success' => false,
+                    'message' => ($statusResult['is_failed'] ?? false)
+                        ? 'The payment for the edit was not completed. The customer can retry using the same link.'
+                        : 'The payment for the edit is not completed at Ottu yet.',
+                    'gateway_status_raw' => $statusResult['gateway_status_raw'] ?? null,
+                    'invoice_status' => $order->invoice?->status,
+                    'payment_status' => $this->resolvePaymentStatus($statusResult),
+                    'pending_edit_status' => $pendingEdit->status,
+                    'gateway_status_required' => true,
+                    'gateway_status_ignored' => false,
+                ];
+            }
+
+            Log::warning('Syncing pending edit payment despite unsuccessful Ottu status', [
+                'order_id' => $order->id,
+                'pending_edit_id' => $pendingEdit->id,
+                'session_id' => $sessionId,
+                'gateway_status_raw' => $statusResult['gateway_status_raw'] ?? null,
+            ]);
+            $statusResult = $this->forceGatewaySuccess($statusResult, $fallbackAmount);
+            $gatewayStatusIgnored = true;
+        }
+
+        try {
+            $processResult = $this->processVerifiedPendingEditPayment($payment, (string) $sessionId, $statusResult);
+        } catch (\Exception $e) {
+            return ['success' => false, 'message' => 'Failed to record payment: ' . $e->getMessage()];
+        }
+
+        if (!$processResult['processed']) {
+            return [
+                'success' => false,
+                'message' => 'Payment verified at Ottu but could not be applied: ' . ($processResult['reason'] ?? 'unknown'),
+            ];
+        }
+
+        $pendingEdit->refresh();
+        [$success, $message] = match ($pendingEdit->status) {
+            OrderPendingEdit::STATUS_APPLIED => [true, 'Payment synced and the edit was applied to the order.'],
+            OrderPendingEdit::STATUS_CANCELLED => [true, 'Payment synced. The edit had been cancelled, so the order was not changed.'],
+            default => [false, 'Payment synced but the edit could not be applied: ' . ($pendingEdit->failure_reason ?? 'unknown error')],
+        };
+
+        return [
+            'success' => $success,
+            'message' => $message,
+            'invoice_status' => $order->invoice?->fresh()?->status,
+            'payment_status' => $processResult['payment_status'] ?? Payment::STATUS_COMPLETED,
+            'pending_edit_status' => $pendingEdit->status,
+            'gateway_status_raw' => $statusResult['gateway_status_raw'] ?? null,
+            'gateway_status_required' => $requireGatewayStatus,
+            'gateway_status_ignored' => $gatewayStatusIgnored,
+        ];
+    }
+
+    /**
+     * Record the payment of a pending edit's link and, once paid, apply the edit to the order.
+     * The payment is committed first so a failing edit never loses the customer's money.
+     *
+     * @return array{processed: bool, idempotent?: bool, order?: Order, payment_status?: string, pending_edit_status?: string, reason?: string}
+     */
+    public function processVerifiedPendingEditPayment(
+        Payment $payment,
+        string $trackId,
+        array $statusResult,
+        ?string $receiptId = null
+    ): array {
+        $pendingEdit = OrderPendingEdit::query()->find($payment->order_pending_edit_id);
+        $order = $pendingEdit ? Order::query()->find($pendingEdit->order_id) : null;
+        if (!$pendingEdit || !$order) {
+            return ['processed' => false, 'reason' => 'pending_edit_not_found'];
+        }
+
+        if (!($statusResult['is_success'] ?? false)) {
+            $newStatus = $this->resolvePaymentStatus($statusResult);
+            if (!in_array($payment->status, [Payment::STATUS_COMPLETED, Payment::STATUS_CANCELLED], true)) {
+                $payment->update(['status' => $newStatus, 'paid_at' => null]);
+            }
+
+            return [
+                'processed' => true,
+                'order' => $order,
+                'payment_status' => $payment->status === Payment::STATUS_COMPLETED ? Payment::STATUS_COMPLETED : $newStatus,
+                'pending_edit_status' => $pendingEdit->status,
+            ];
+        }
+
+        $justCompleted = false;
+
+        DB::beginTransaction();
+        try {
+            $lockedPayment = Payment::query()->whereKey($payment->id)->lockForUpdate()->first();
+            if ($lockedPayment && $lockedPayment->status !== Payment::STATUS_COMPLETED) {
+                $gatewayAmount = (float) ($statusResult['amount'] ?? 0);
+                $amount = $gatewayAmount > 0 ? $gatewayAmount : (float) $lockedPayment->amount;
+
+                $lockedPayment->update([
+                    'track_id' => $this->resolveStoredTrackId($statusResult, $trackId),
+                    'status' => Payment::STATUS_COMPLETED,
+                    'paid_at' => now('Asia/Kuwait'),
+                    'amount' => $amount,
+                    'total_amount' => $amount,
+                    'tran_id' => $statusResult['tran_id'] ?? $lockedPayment->tran_id,
+                    'payment_id' => $statusResult['payment_id'] ?? $lockedPayment->payment_id,
+                    'receipt_id' => $statusResult['receipt_id'] ?? $lockedPayment->receipt_id ?? $receiptId,
+                ]);
+                $justCompleted = true;
+            }
+
+            $lockedEdit = OrderPendingEdit::query()->whereKey($pendingEdit->id)->lockForUpdate()->first();
+            if ($lockedEdit && $lockedEdit->isPending()) {
+                $lockedEdit->update([
+                    'status' => OrderPendingEdit::STATUS_PAID,
+                    'paid_at' => now('Asia/Kuwait'),
+                ]);
+            } elseif ($lockedEdit && $lockedEdit->status === OrderPendingEdit::STATUS_CANCELLED && $justCompleted) {
+                Log::warning('Payment received for a cancelled order edit; the order was not changed', [
+                    'order_id' => $order->id,
+                    'pending_edit_id' => $lockedEdit->id,
+                    'payment_id' => $payment->id,
+                ]);
+            }
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Ottu pending edit payment: exception', [
+                'track_id' => $trackId,
+                'pending_edit_id' => $pendingEdit->id,
+                'message' => $e->getMessage(),
+            ]);
+            throw $e;
+        }
+
+        $pendingEdit->refresh();
+        if ($pendingEdit->isPaid()) {
+            app(OrderService::class)->applyPendingEdit($pendingEdit->id);
+            $pendingEdit->refresh();
+        }
+
+        if ($justCompleted) {
+            $this->notifyPendingEditPaid($order, $payment);
+        }
+
+        return [
+            'processed' => true,
+            'idempotent' => !$justCompleted,
+            'order' => $order->fresh(),
+            'payment_status' => Payment::STATUS_COMPLETED,
+            'pending_edit_status' => $pendingEdit->status,
+        ];
+    }
+
+    protected function notifyPendingEditPaid(Order $order, Payment $payment): void
+    {
+        if (!$order->customer_id) {
+            return;
+        }
+
+        try {
+            sendNotification(
+                null,
+                $order->customer_id,
+                'Payment Successful',
+                "Payment for order {$order->order_number} was completed successfully.",
+                'payment',
+                [
+                    'order_id' => $order->id,
+                    'order_number' => $order->order_number,
+                    'invoice_id' => $payment->invoice_id,
+                    'payment_id' => $payment->id,
+                    'status' => Payment::STATUS_COMPLETED,
+                ],
+                'تم الدفع بنجاح',
+                "تمت عملية الدفع للطلب {$order->order_number} بنجاح."
+            );
+        } catch (\Exception $e) {
+            Log::warning('Failed to send pending edit payment notification', [
+                'order_id' => $order->id,
+                'payment_id' => $payment->id,
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * Treat a gateway result as paid so local payment recording can proceed.
      *
      * @param array<string, mixed> $statusResult
@@ -192,6 +463,7 @@ class OttuPaymentProcessor
         $pending = Payment::query()
             ->where('gateway', 'ottu')
             ->where('invoice_id', $invoice->id)
+            ->whereNull('order_pending_edit_id')
             ->whereIn('status', [Payment::STATUS_PENDING, Payment::STATUS_FAILED])
             ->whereNotNull('track_id')
             ->orderByDesc('id')
@@ -372,6 +644,10 @@ class OttuPaymentProcessor
 
         if ($existingPayment && $existingPayment->type === Payment::TYPE_ORDER_CHECKOUT) {
             return $this->processVerifiedCheckoutPayment($trackId, $statusResult);
+        }
+
+        if ($existingPayment && $existingPayment->order_pending_edit_id) {
+            return $this->processVerifiedPendingEditPayment($existingPayment, $trackId, $statusResult, $receiptId);
         }
 
         $orderNumber = $statusResult['requested_order_id'] ?? $fallbackOrderNumber;

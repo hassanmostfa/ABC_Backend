@@ -831,6 +831,7 @@ class OttuService
         $payments = Payment::query()
             ->where('invoice_id', $invoice->id)
             ->where('gateway', 'ottu')
+            ->whereNull('order_pending_edit_id')
             ->whereIn('status', [Payment::STATUS_PENDING, Payment::STATUS_FAILED])
             ->whereNotNull('track_id')
             ->orderByDesc('id')

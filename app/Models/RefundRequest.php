@@ -26,6 +26,7 @@ class RefundRequest extends Model
     protected $fillable = [
         'order_id',
         'invoice_id',
+        'order_pending_edit_id',
         'customer_id',
         'customer_subscription_id',
         'amount',
@@ -56,6 +57,11 @@ class RefundRequest extends Model
     public function customer()
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function orderPendingEdit()
+    {
+        return $this->belongsTo(OrderPendingEdit::class);
     }
 
     public function customerSubscription()

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Exceptions\PendingOnlineInvoiceException;
 use App\Http\Controllers\Api\BaseApiController;
+use App\Http\Controllers\Concerns\DownloadsOrderInvoice;
 use App\Http\Controllers\Concerns\HandlesOrderCheckouts;    
 use App\Http\Requests\Admin\BulkUpdateOrderStatusRequest;
 use App\Http\Requests\Admin\CancelOrderRequest;
@@ -25,10 +26,12 @@ use App\Services\Referral\ReferralRewardService;
 use App\Services\Payment\RefundRequestService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
 
 class OrderController extends BaseApiController
 {
+    use DownloadsOrderInvoice;
     use HandlesOrderCheckouts;
 
     protected $orderRepository;
@@ -222,9 +225,42 @@ class OrderController extends BaseApiController
             return $this->resourceResponse(new CheckoutAsOrderResource($entity), 'Order retrieved successfully');
         }
 
-        $entity->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy']);
+        $entity->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice.payments', 'customerAddress', 'createdBy', 'pendingEdit']);
 
         return $this->resourceResponse(new OrderResource($entity), 'Order retrieved successfully');
+    }
+
+    /**
+     * Download the completed order's invoice and line items as a PDF.
+     */
+    public function downloadInvoice(int $id): Response|JsonResponse
+    {
+        $order = $this->orderRepository->findById($id);
+
+        if (!$order) {
+            return $this->notFoundResponse('Order not found');
+        }
+
+        return $this->downloadCompletedOrderInvoice($order);
+    }
+
+    /**
+     * Drop an edit that is still waiting for the customer payment; the order stays unchanged.
+     */
+    public function cancelPendingEdit(int $id): JsonResponse
+    {
+        $result = $this->orderService->cancelPendingEdit($id);
+
+        if (!$result['success']) {
+            $code = $result['message'] === 'Order not found.' ? 404 : 400;
+            return $this->errorResponse($result['message'], $code);
+        }
+
+        logAdminActivity('cancelled pending edit', 'Order', $id);
+
+        return $this->successResponse([
+            'order' => new OrderResource($result['order']),
+        ], $result['message']);
     }
 
     /**
@@ -291,15 +327,29 @@ class OrderController extends BaseApiController
 
         try {
             $result = $this->orderService->updateOrder($id, $request->validated());
-            
-            // Log activity
-            logAdminActivity('updated', 'Order', $id);
 
             $adjustment = $result['payment_adjustment'] ?? null;
+            $editPendingPayment = (bool) ($adjustment['edit_pending_payment'] ?? false);
+            $editPending = (bool) ($adjustment['edit_pending'] ?? false);
+
+            logAdminActivity(
+                match (true) {
+                    $editPendingPayment => 'requested edit pending payment',
+                    $editPending => 'requested edit pending refund decision',
+                    default => 'updated',
+                },
+                'Order',
+                $id,
+                $editPending ? ['pending_edit_id' => $adjustment['pending_edit_id'] ?? null] : []
+            );
 
             return response()->json([
                 'success' => true,
-                'message' => 'Order updated successfully',
+                'message' => match (true) {
+                    $editPendingPayment => 'Order edit is waiting for the customer payment',
+                    $editPending => 'Order edit is waiting for the refund decision',
+                    default => 'Order updated successfully',
+                },
                 'data' => new OrderResource($result['order']),
                 // Tells the dashboard what to do next: ask about a refund, or show the new payment link.
                 'payment_adjustment' => $adjustment,

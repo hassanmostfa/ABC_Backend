@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\Invoice;
 use App\Models\Offer;
 use App\Models\OrderCheckout;
+use App\Models\OrderPendingEdit;
 use App\Models\Payment;
 use App\Models\SpecialOrder;
 use Illuminate\Support\Arr;
@@ -461,15 +462,21 @@ class OrderService
     }
 
     /**
-     * Update an existing order
+     * Update an existing order.
+     *
+     * Edits that need an extra online payment (cash switched to a payment link, or a paid online order
+     * edited above what was paid) are not applied: they are parked as a pending edit with its own link
+     * and replayed through here with $applyingEdit once that link is paid.
      *
      * @param int $id
      * @param array $data
      * @return array
      * @throws \Exception
      */
-    public function updateOrder(int $id, array $data): array
+    public function updateOrder(int $id, array $data, ?OrderPendingEdit $applyingEdit = null): array
     {
+        $requestedData = $data;
+
         DB::beginTransaction();
 
         try {
@@ -686,6 +693,53 @@ class OrderService
             $paymentMethodChangedToWallet = ($isWalletPayment && $oldPaymentMethod !== 'wallet');
             $paymentMethodChangedFromWallet = (!$isWalletPayment && $oldPaymentMethod === 'wallet');
 
+            if ($applyingEdit === null) {
+                $overpaidBeforeEdit = $this->resolveOverpaymentBeforeEdit(
+                    $currentInvoice,
+                    $oldPaymentMethod,
+                    $paymentMethod,
+                    $newAmountDue,
+                    $order->customer_id
+                );
+
+                if ($overpaidBeforeEdit !== null) {
+                    // Wallet or Finance refund is chosen first; the order is not touched until then.
+                    DB::rollBack();
+
+                    return $this->deferOrderEditUntilRefundDecision(
+                        $id,
+                        $requestedData,
+                        $oldPaymentMethod,
+                        (float) $currentInvoice->amount_due,
+                        $newAmountDue,
+                        $overpaidBeforeEdit
+                    );
+                }
+
+                $amountToCollect = $this->resolveAmountToCollectBeforeEdit(
+                    $currentInvoice,
+                    $oldPaymentMethod,
+                    $paymentMethod,
+                    $newAmountDue,
+                    $order->customer_id
+                );
+
+                if ($amountToCollect !== null) {
+                    // Nothing of this edit is kept until the customer pays.
+                    DB::rollBack();
+
+                    return $this->deferOrderEditUntilPaid(
+                        $id,
+                        $requestedData,
+                        $oldPaymentMethod,
+                        (float) $currentInvoice->amount_due,
+                        $newAmountDue,
+                        $amountToCollect,
+                        $requestedGatewaySrc
+                    );
+                }
+            }
+
             // Handle wallet balance adjustments
             if ($order->customer_id && $currentInvoice) {
                 $oldAmountDue = $currentInvoice->amount_due ?? 0;
@@ -737,10 +791,22 @@ class OrderService
             // Online (payment link) orders: settle the difference between what was paid and the new total.
             // Done last so a failure still rolls the whole edit back.
             $paymentAdjustment = $this->emptyPaymentAdjustment($newAmountDue, $newAmountDue);
+
+            if ($applyingEdit !== null) {
+                $applyingEdit->update([
+                    'status' => OrderPendingEdit::STATUS_APPLIED,
+                    'applied_at' => now('Asia/Kuwait'),
+                    'failure_reason' => null,
+                ]);
+            } else {
+                // A link sent for an earlier edit no longer matches the order the agent is editing now.
+                app(OrderPendingEditService::class)->cancelOpen($id, 'Replaced by a newer edit.');
+            }
+
             if (
                 $currentInvoice
                 && $paymentMethod === 'online_link'
-                && $oldPaymentMethod === 'online_link'
+                && ($oldPaymentMethod === 'online_link' || $applyingEdit !== null)
                 && $order->customer_id
             ) {
                 $paymentAdjustment = $this->reconcileOnlinePaymentAfterEdit(
@@ -756,7 +822,7 @@ class OrderService
 
             // Reload order with relationships
             $order = $this->orderRepository->findById($id);
-            $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice', 'customerAddress']);
+            $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice', 'customerAddress', 'pendingEdit']);
 
             if ($paymentAdjustment['type'] === 'payment_required') {
                 $this->dispatchPaymentLinkSmsForOrder($id);
@@ -778,7 +844,7 @@ class OrderService
     }
 
     /**
-     * @return array{type: string, amount: float, previous_amount_due: float, new_amount_due: float, paid_amount: float, payment_link: ?string, requires_refund_decision: bool, message: string}
+     * @return array{type: string, amount: float, previous_amount_due: float, new_amount_due: float, paid_amount: float, payment_link: ?string, requires_refund_decision: bool, edit_pending_payment: bool, pending_edit_id: ?int, message: string}
      */
     protected function emptyPaymentAdjustment(float $previousAmountDue, float $newAmountDue, float $paidAmount = 0.0): array
     {
@@ -790,7 +856,337 @@ class OrderService
             'paid_amount' => round($paidAmount, 3),
             'payment_link' => null,
             'requires_refund_decision' => false,
+            'edit_pending_payment' => false,
+            'edit_pending' => false,
+            'pending_edit_id' => null,
             'message' => '',
+        ];
+    }
+
+    /**
+     * Amount the customer must pay online before this edit may touch the order, or null when the
+     * edit can be applied right away:
+     *  - cash order switched to a payment link => the whole new total
+     *  - online order with money already paid, edited above that amount => the difference
+     * An online order that was never paid keeps the old flow (the edit applies and its link is replaced).
+     */
+    protected function resolveAmountToCollectBeforeEdit(
+        ?Invoice $currentInvoice,
+        ?string $oldPaymentMethod,
+        ?string $newPaymentMethod,
+        float $newAmountDue,
+        ?int $customerId
+    ): ?float {
+        if (!$currentInvoice || !$customerId || $newPaymentMethod !== 'online_link') {
+            return null;
+        }
+
+        $netPaid = $currentInvoice->netPaidAmount();
+
+        $needsPayment = $oldPaymentMethod === 'cash'
+            || ($oldPaymentMethod === 'online_link' && $netPaid > 0.0005);
+
+        if (!$needsPayment) {
+            return null;
+        }
+
+        $amountToCollect = round($newAmountDue - $netPaid, 3);
+
+        return $amountToCollect > 0.0005 ? $amountToCollect : null;
+    }
+
+    /**
+     * Amount already paid above the new total of an edited online order, or null when it is not overpaid.
+     * Only orders that are online before and after the edit qualify (cash edits never refund).
+     */
+    protected function resolveOverpaymentBeforeEdit(
+        ?Invoice $currentInvoice,
+        ?string $oldPaymentMethod,
+        ?string $newPaymentMethod,
+        float $newAmountDue,
+        ?int $customerId
+    ): ?float {
+        if (
+            !$currentInvoice
+            || !$customerId
+            || $oldPaymentMethod !== 'online_link'
+            || $newPaymentMethod !== 'online_link'
+        ) {
+            return null;
+        }
+
+        $overpaid = round($currentInvoice->netPaidAmount() - $newAmountDue, 3);
+
+        return $overpaid > 0.0005 ? $overpaid : null;
+    }
+
+    /**
+     * Park an edit that lowers the total of a paid online order until the agent picks how the
+     * difference goes back (wallet: applied at once; refund request: applied when Finance approves).
+     *
+     * @param array<string, mixed> $requestedData
+     * @return array{success: bool, order: Order, payment_adjustment: array<string, mixed>, pending_edit: OrderPendingEdit}
+     * @throws \Exception
+     */
+    protected function deferOrderEditUntilRefundDecision(
+        int $orderId,
+        array $requestedData,
+        ?string $previousPaymentMethod,
+        float $previousAmountDue,
+        float $newAmountDue,
+        float $overpaid
+    ): array {
+        $order = Order::with('invoice')->find($orderId);
+        $invoice = $order?->invoice;
+        if (!$order || !$invoice) {
+            throw new \Exception('Order or invoice not found.');
+        }
+
+        DB::beginTransaction();
+        try {
+            app(OrderPendingEditService::class)->cancelOpen($orderId, 'Replaced by a newer edit.');
+
+            $pendingEdit = OrderPendingEdit::create([
+                'order_id' => $order->id,
+                'invoice_id' => $invoice->id,
+                'payload' => $requestedData,
+                'previous_payment_method' => $previousPaymentMethod,
+                'previous_amount_due' => $previousAmountDue,
+                'new_amount_due' => $newAmountDue,
+                'amount_to_pay' => 0,
+                'status' => OrderPendingEdit::STATUS_AWAITING_DECISION,
+            ]);
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            throw $e;
+        }
+
+        $order = $this->orderRepository->findById($orderId);
+        $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice', 'customerAddress', 'pendingEdit']);
+
+        return [
+            'success' => true,
+            'order' => $order,
+            'pending_edit' => $pendingEdit,
+            'payment_adjustment' => array_merge(
+                $this->emptyPaymentAdjustment($previousAmountDue, $newAmountDue, $invoice->netPaidAmount()),
+                [
+                    'type' => 'refund_available',
+                    'amount' => round($overpaid, 3),
+                    'requires_refund_decision' => true,
+                    'edit_pending_payment' => false,
+                    'edit_pending' => true,
+                    'pending_edit_id' => $pendingEdit->id,
+                    'message' => 'The new total is lower than the amount paid. The edit is not applied yet: choose to return the difference to the customer wallet (applied now) or send a refund request to Finance (applied when approved).',
+                ]
+            ),
+        ];
+    }
+
+    /**
+     * Park the requested edit and send the customer a link for the amount it needs.
+     * The order, its items and invoice stay exactly as they are until that link is paid.
+     *
+     * @param array<string, mixed> $requestedData
+     * @return array{success: bool, order: Order, payment_adjustment: array<string, mixed>, pending_edit: OrderPendingEdit}
+     * @throws \Exception
+     */
+    protected function deferOrderEditUntilPaid(
+        int $orderId,
+        array $requestedData,
+        ?string $previousPaymentMethod,
+        float $previousAmountDue,
+        float $newAmountDue,
+        float $amountToPay,
+        ?string $requestedGatewaySrc
+    ): array {
+        $order = Order::with(['customer', 'items', 'invoice'])->find($orderId);
+        $invoice = $order?->invoice;
+        if (!$order || !$invoice) {
+            throw new \Exception('Order or invoice not found.');
+        }
+
+        $src = $requestedGatewaySrc ?: $order->payment_gateway_src;
+        if ($src === null || $src === '') {
+            throw new \Exception('A payment gateway (src) is required to create the payment link for this edit.');
+        }
+
+        $netPaid = $invoice->netPaidAmount();
+
+        DB::beginTransaction();
+        try {
+            app(OrderPendingEditService::class)->cancelOpen($orderId, 'Replaced by a newer edit.');
+
+            $pendingEdit = OrderPendingEdit::create([
+                'order_id' => $order->id,
+                'invoice_id' => $invoice->id,
+                'payload' => $requestedData,
+                'previous_payment_method' => $previousPaymentMethod,
+                'previous_amount_due' => $previousAmountDue,
+                'new_amount_due' => $newAmountDue,
+                'amount_to_pay' => $amountToPay,
+                'payment_gateway_src' => $src,
+                'status' => OrderPendingEdit::STATUS_PENDING,
+            ]);
+
+            $paymentLink = $this->generatePaymentLink($order, $invoice, $amountToPay, 25, $src);
+            $sessionId = $this->ottuService->getLastCheckoutSessionId();
+            if (!$paymentLink || $sessionId === null) {
+                throw new \Exception('Failed to generate the payment link for this edit.');
+            }
+
+            $payment = $this->ottuService->ensurePendingOrderPayment(
+                $invoice,
+                $order,
+                $sessionId,
+                $amountToPay,
+                $src,
+                $paymentLink
+            );
+            $payment->update(['order_pending_edit_id' => $pendingEdit->id]);
+
+            $pendingEdit->update([
+                'payment_link' => $paymentLink,
+                'ottu_session_id' => $sessionId,
+            ]);
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            throw $e;
+        }
+
+        SendPaymentLinkSmsJob::dispatch(pendingEditId: $pendingEdit->id)->afterResponse();
+
+        $order = $this->orderRepository->findById($orderId);
+        $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice', 'customerAddress', 'pendingEdit']);
+
+        $message = $previousPaymentMethod === 'cash'
+            ? 'A payment link was sent to the customer. The order switches to online payment and the edit is applied once it is paid.'
+            : 'The new total is higher than the amount paid. A payment link for the difference was sent; the edit is applied once it is paid.';
+
+        return [
+            'success' => true,
+            'order' => $order,
+            'pending_edit' => $pendingEdit->fresh(),
+            'payment_adjustment' => array_merge(
+                $this->emptyPaymentAdjustment($previousAmountDue, $newAmountDue, $netPaid),
+                [
+                    'type' => 'payment_required',
+                    'amount' => round($amountToPay, 3),
+                    'payment_link' => $paymentLink,
+                    'edit_pending_payment' => true,
+                    'edit_pending' => true,
+                    'pending_edit_id' => $pendingEdit->id,
+                    'message' => $message,
+                ]
+            ),
+        ];
+    }
+
+    /**
+     * Apply a pending edit, then push it to ERP (done by updateOrder).
+     * By default only an edit whose payment was recorded; the refund flow passes the awaiting_* statuses.
+     *
+     * @param list<string> $allowedStatuses
+     * @return array{success: bool, message: string, idempotent?: bool, order?: Order, payment_adjustment?: array<string, mixed>}
+     */
+    public function applyPendingEdit(int $pendingEditId, array $allowedStatuses = [OrderPendingEdit::STATUS_PAID]): array
+    {
+        $result = null;
+
+        try {
+            DB::beginTransaction();
+
+            $edit = OrderPendingEdit::query()->whereKey($pendingEditId)->lockForUpdate()->first();
+            if (!$edit) {
+                DB::rollBack();
+
+                return ['success' => false, 'message' => 'Pending edit not found.'];
+            }
+
+            if ($edit->status === OrderPendingEdit::STATUS_APPLIED) {
+                DB::commit();
+
+                return [
+                    'success' => true,
+                    'idempotent' => true,
+                    'message' => 'The edit was already applied.',
+                    'order' => $this->orderRepository->findById($edit->order_id),
+                ];
+            }
+
+            if (!in_array($edit->status, $allowedStatuses, true)) {
+                DB::rollBack();
+
+                return ['success' => false, 'message' => 'The edit is not ready to be applied (status: ' . $edit->status . ').'];
+            }
+
+            $result = $this->updateOrder((int) $edit->order_id, $edit->payload ?? [], $edit);
+
+            DB::commit();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            OrderPendingEdit::query()->whereKey($pendingEditId)->update(['failure_reason' => $e->getMessage()]);
+            Log::error('Paid order edit could not be applied', [
+                'pending_edit_id' => $pendingEditId,
+                'message' => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'message' => 'The payment was received but the edit could not be applied: ' . $e->getMessage(),
+            ];
+        }
+
+        return [
+            'success' => true,
+            'message' => 'The edit was applied to the order.',
+            'order' => $result['order'],
+            'payment_adjustment' => $result['payment_adjustment'],
+        ];
+    }
+
+    /**
+     * Agent drops the edit that is still waiting for payment; the order stays as it is.
+     *
+     * @return array{success: bool, message: string, order?: Order}
+     */
+    public function cancelPendingEdit(int $orderId): array
+    {
+        $order = $this->orderRepository->findById($orderId);
+        if (!$order) {
+            return ['success' => false, 'message' => 'Order not found.'];
+        }
+
+        DB::beginTransaction();
+        try {
+            $cancelled = app(OrderPendingEditService::class)->cancelOpen(
+                $orderId,
+                'Cancelled by agent.',
+                OrderPendingEdit::CANCELLABLE_STATUSES
+            );
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+
+            return ['success' => false, 'message' => $e->getMessage()];
+        }
+
+        if (empty($cancelled)) {
+            return ['success' => false, 'message' => 'This order has no edit waiting for payment or a refund decision.'];
+        }
+
+        $order = $this->orderRepository->findById($orderId);
+        $order->load(['customer', 'charity', 'offers', 'items.product', 'items.variant', 'invoice', 'customerAddress', 'pendingEdit']);
+
+        return [
+            'success' => true,
+            'message' => 'The pending edit was cancelled and the order was left unchanged.',
+            'order' => $order,
         ];
     }
 
@@ -889,6 +1285,7 @@ class OrderService
         $stalePayments = Payment::query()
             ->where('invoice_id', $invoice->id)
             ->where('gateway', 'ottu')
+            ->whereNull('order_pending_edit_id')
             ->whereIn('status', [Payment::STATUS_PENDING, Payment::STATUS_FAILED])
             ->get();
 

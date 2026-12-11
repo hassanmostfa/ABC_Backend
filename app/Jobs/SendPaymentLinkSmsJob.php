@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Order;
 use App\Models\OrderCheckout;
+use App\Models\OrderPendingEdit;
 use App\Services\Notification\SmsBoxService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -19,10 +20,17 @@ class SendPaymentLinkSmsJob implements ShouldQueue
     public function __construct(
         public ?int $checkoutId = null,
         public ?int $orderId = null,
+        public ?int $pendingEditId = null,
     ) {}
 
     public function handle(SmsBoxService $smsBoxService): void
     {
+        if ($this->pendingEditId !== null) {
+            $this->sendForPendingEdit($smsBoxService);
+
+            return;
+        }
+
         if ($this->orderId !== null) {
             $this->sendForOrder($smsBoxService);
 
@@ -56,6 +64,33 @@ class SendPaymentLinkSmsJob implements ShouldQueue
             (float) $checkout->amount_due,
             $checkout->payment_link,
             ['checkout_id' => $checkout->id, 'customer_id' => $checkout->customer_id]
+        );
+    }
+
+    private function sendForPendingEdit(SmsBoxService $smsBoxService): void
+    {
+        $pendingEdit = OrderPendingEdit::query()
+            ->with('order.customer')
+            ->find($this->pendingEditId);
+
+        if (!$pendingEdit || !$pendingEdit->isPending() || !$pendingEdit->payment_link) {
+            return;
+        }
+
+        $order = $pendingEdit->order;
+        $customer = $order?->customer;
+        if (!$order || !$customer) {
+            return;
+        }
+
+        $this->deliverSms(
+            $smsBoxService,
+            (string) $customer->phone,
+            $customer->current_language ?? null,
+            (string) $order->order_number,
+            (float) $pendingEdit->amount_to_pay,
+            $pendingEdit->payment_link,
+            ['order_id' => $order->id, 'customer_id' => $order->customer_id, 'pending_edit_id' => $pendingEdit->id]
         );
     }
 

@@ -29,6 +29,7 @@ class Payment extends Model
         'creator_id',
         'creator_type',
         'order_checkout_id',
+        'order_pending_edit_id',
         'subscription_checkout_id',
         'service_checkout_id',
         'reference',
@@ -79,6 +80,11 @@ class Payment extends Model
     public function orderCheckout()
     {
         return $this->belongsTo(OrderCheckout::class);
+    }
+
+    public function orderPendingEdit()
+    {
+        return $this->belongsTo(OrderPendingEdit::class);
     }
 
     public function subscriptionCheckout()
