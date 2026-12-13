@@ -1934,7 +1934,9 @@ class ErpOrderService
     }
 
     /**
-     * Build the allItems array from order items (one row per itemCode + uom).
+     * Build the allItems array from order items.
+     * Paid units and fully free offer units of the same item stay on separate rows
+     * so a free reward does not pull the paid price down to an average ERP will ignore.
      */
     private function buildItems(Order $order): array
     {
@@ -1943,10 +1945,11 @@ class ErpOrderService
         foreach ($order->items as $item) {
             $itemCode = $item->variant?->sku ?? '';
             $uom = $item->variant?->short_item ?? '';
-            $key = $itemCode . '|' . $uom;
             $quantity = (int) $item->quantity;
             $netLineTotal = max(0, (float) $item->total_price - (float) $item->discount);
             $taxAmount = (float) $item->tax;
+            $isFoc = $quantity > 0 && $netLineTotal <= 0.0000005;
+            $key = $itemCode . '|' . $uom . '|' . ($isFoc ? 'foc' : 'paid');
 
             if (!isset($grouped[$key])) {
                 $grouped[$key] = [
@@ -1955,6 +1958,7 @@ class ErpOrderService
                     'quantity' => 0,
                     'netLineTotal' => 0.0,
                     'taxAmount' => 0.0,
+                    'isFOC' => $isFoc,
                 ];
             }
 
@@ -1963,10 +1967,11 @@ class ErpOrderService
             $grouped[$key]['taxAmount'] += $taxAmount;
         }
 
-        return collect($grouped)->map(function (array $row) {
+        $items = collect($grouped)->map(function (array $row) {
             $quantity = (int) $row['quantity'];
             $netLineTotal = $this->formatErpPrice($row['netLineTotal']);
-            $unitPriceAfterDiscount = $quantity > 0
+            $isFoc = (bool) $row['isFOC'] || $netLineTotal <= 0.0000005;
+            $unitPriceAfterDiscount = (!$isFoc && $quantity > 0)
                 ? $this->formatErpPrice($netLineTotal / $quantity)
                 : 0.0;
 
@@ -1975,11 +1980,91 @@ class ErpOrderService
                 'uom'            => $row['uom'],
                 'price'          => $unitPriceAfterDiscount,
                 'quantity'       => $quantity,
-                'isFOC'          => false,
+                'isFOC'          => $isFoc,
                 'discountAmount' => $this->formatErpPrice(0),
                 'taxAmount'      => $this->formatErpPrice($row['taxAmount']),
             ];
-        })->values()->toArray();
+        })->values()->all();
+
+        return $this->alignErpItemsToHeader($items, $order);
+    }
+
+    /**
+     * EditOrder leaves the device order unchanged when line totals do not match the header.
+     * Offer lines (3-decimal tax) and the invoice (2-decimal tax) drift on mixed orders.
+     * Move that rounding difference onto paid lines so price × quantity and tax match the header.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array<string, mixed>>
+     */
+    private function alignErpItemsToHeader(array $items, Order $order): array
+    {
+        if ($items === [] || !$order->invoice) {
+            return $items;
+        }
+
+        $header = $this->resolveOrderHeaderTotals($order);
+        $targetNet = round((float) $header['NetTotal'] - (float) $header['DeliveryValue'], self::ERP_PRICE_DECIMALS);
+        $targetTax = round((float) $header['TotalTax'], self::ERP_PRICE_DECIMALS);
+
+        $netSum = 0.0;
+        $taxSum = 0.0;
+        foreach ($items as $item) {
+            $netSum += (float) $item['price'] * (int) $item['quantity'];
+            $taxSum += (float) $item['taxAmount'];
+        }
+
+        $remainingNet = round($targetNet - $netSum, self::ERP_PRICE_DECIMALS);
+        $remainingTax = round($targetTax - $taxSum, self::ERP_PRICE_DECIMALS);
+
+        if (abs($remainingNet) < 0.0000005 && abs($remainingTax) < 0.0000005) {
+            return $items;
+        }
+
+        // Only absorb rounding (invoice is 2 decimals, lines are 3). A larger gap is a real
+        // discount and must not be pushed into one item's price.
+        if (abs($remainingNet) > 0.05) {
+            $remainingNet = 0.0;
+        }
+        if (abs($remainingTax) > 0.05) {
+            $remainingTax = 0.0;
+        }
+
+        for ($i = count($items) - 1; $i >= 0 && abs($remainingNet) >= 0.0000005; $i--) {
+            if (!empty($items[$i]['isFOC']) || (int) $items[$i]['quantity'] <= 0) {
+                continue;
+            }
+
+            $quantity = (int) $items[$i]['quantity'];
+            $currentNet = (float) $items[$i]['price'] * $quantity;
+            $newNet = round($currentNet + $remainingNet, self::ERP_PRICE_DECIMALS);
+            if ($newNet < 0) {
+                $remainingNet = $newNet;
+                $newNet = 0.0;
+            } else {
+                $remainingNet = 0.0;
+            }
+
+            $price = $quantity > 0 ? $this->formatErpPrice($newNet / $quantity) : 0.0;
+            $items[$i]['price'] = $price;
+            if ($price <= 0.0000005) {
+                $items[$i]['isFOC'] = true;
+                $items[$i]['price'] = 0.0;
+            }
+        }
+
+        for ($i = count($items) - 1; $i >= 0 && abs($remainingTax) >= 0.0000005; $i--) {
+            $newTax = round((float) $items[$i]['taxAmount'] + $remainingTax, self::ERP_PRICE_DECIMALS);
+            if ($newTax < 0) {
+                $remainingTax = $newTax;
+                $newTax = 0.0;
+            } else {
+                $remainingTax = 0.0;
+            }
+            $items[$i]['taxAmount'] = $this->formatErpPrice($newTax);
+        }
+
+        return $items;
     }
 
     /**

@@ -562,21 +562,24 @@ class OrderService
                         }
                         $baseItems = [];
                     } else {
-                        $baseItems = $data['items'];
+                        // The edit form sends every saved line. Offer lines are rebuilt below,
+                        // so they must not be priced a second time as normal products.
+                        $baseItems = $this->cartItemsExcludingOfferLines($data['items'], $order);
                     }
                 } else {
-                    // Offers-only update: keep previous non-offer products, rebuild offer lines fresh.
-                    $baseItems = $order->items()
-                        ->where(function ($q) {
-                            $q->where('is_offer', false)->orWhereNull('is_offer');
-                        })
+                    // Offers-only update: keep previous normal products, rebuild offer lines fresh.
+                    $currentLines = $order->items()
                         ->get()
                         ->map(fn ($item) => [
+                            'id' => $item->id,
                             'variant_id' => (int) $item->variant_id,
                             'quantity' => (int) $item->quantity,
+                            'is_offer' => (bool) $item->is_offer,
+                            'offer_line_kind' => $item->offer_line_kind,
                         ])
                         ->values()
                         ->all();
+                    $baseItems = $this->cartItemsExcludingOfferLines($currentLines, $order);
                 }
 
                 $this->orderItemService->clearOrderItems($id);
@@ -1314,6 +1317,119 @@ class OrderService
     }
 
     /**
+     * Normal products to price before offer conditions and rewards are applied again.
+     * Lines already saved as offer lines (or flagged is_offer) are not normal purchases.
+     * Quantity above the offer's own quantity on that variant is kept.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array{variant_id: int, quantity: int}>
+     */
+    protected function cartItemsExcludingOfferLines(array $items, Order $order): array
+    {
+        $offerLineIds = $order->items()
+            ->where('is_offer', true)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->flip();
+
+        $offerQtyByVariant = $this->offerVariantQuantities($order);
+        $submittedByVariant = [];
+
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+
+            $variantId = (int) ($item['variant_id'] ?? 0);
+            $quantity = (int) ($item['quantity'] ?? 0);
+            if ($variantId <= 0 || $quantity <= 0) {
+                continue;
+            }
+
+            $lineId = isset($item['id']) ? (int) $item['id'] : 0;
+            $flagged = filter_var($item['is_offer'] ?? false, FILTER_VALIDATE_BOOLEAN)
+                || in_array($item['offer_line_kind'] ?? null, ['condition', 'reward'], true)
+                || ($lineId > 0 && $offerLineIds->has($lineId));
+
+            if (!isset($submittedByVariant[$variantId])) {
+                $submittedByVariant[$variantId] = [
+                    'normal' => 0,
+                    'offer' => 0,
+                    'plain' => 0,
+                    'saw_offer_line' => false,
+                ];
+            }
+
+            if ($flagged) {
+                $submittedByVariant[$variantId]['offer'] += $quantity;
+                $submittedByVariant[$variantId]['saw_offer_line'] = true;
+            } elseif ($lineId > 0 || array_key_exists('is_offer', $item)) {
+                $submittedByVariant[$variantId]['normal'] += $quantity;
+            } else {
+                // No line id and no offer flag: same shape as create, so do not subtract offer qty.
+                $submittedByVariant[$variantId]['plain'] += $quantity;
+            }
+        }
+
+        $base = [];
+        foreach ($submittedByVariant as $variantId => $qty) {
+            $normalQty = $qty['normal'] + $qty['plain'];
+            if ($qty['saw_offer_line']) {
+                $defined = (int) ($offerQtyByVariant[$variantId] ?? 0);
+                if ($defined > 0) {
+                    $normalQty += max(0, $qty['offer'] - $defined);
+                }
+            }
+
+            if ($normalQty > 0) {
+                $base[] = [
+                    'variant_id' => (int) $variantId,
+                    'quantity' => $normalQty,
+                ];
+            }
+        }
+
+        return $base;
+    }
+
+    /**
+     * Units the synced offers themselves add (condition and product-reward variants).
+     *
+     * @return array<int, int>
+     */
+    protected function offerVariantQuantities(Order $order): array
+    {
+        $map = [];
+        $offers = $order->offers()->with(['activeConditions', 'activeRewards'])->get();
+
+        foreach ($offers as $offer) {
+            $times = max(1, (int) ($offer->pivot->quantity ?? 1));
+
+            foreach ($offer->activeConditions as $condition) {
+                $variantId = (int) ($condition->product_variant_id ?? 0);
+                if ($variantId <= 0) {
+                    continue;
+                }
+                $map[$variantId] = ($map[$variantId] ?? 0) + ((int) $condition->quantity * $times);
+            }
+
+            if ($offer->reward_type !== 'products') {
+                continue;
+            }
+
+            foreach ($offer->activeRewards as $reward) {
+                $variantId = (int) ($reward->product_variant_id ?? 0);
+                if ($variantId <= 0) {
+                    continue;
+                }
+                $map[$variantId] = ($map[$variantId] ?? 0) + ((int) $reward->quantity * $times);
+            }
+        }
+
+        return $map;
+    }
+
+    /**
      * Build offers pivot payload for sync from offers / offer_ids request fields.
      * Empty arrays clear all offers on the order.
      *
@@ -1326,9 +1442,14 @@ class OrderService
 
         if (isset($data['offers']) && is_array($data['offers'])) {
             foreach ($data['offers'] as $offerData) {
-                if (isset($offerData['offer_id'])) {
+                if (!is_array($offerData)) {
+                    continue;
+                }
+                // Order details return the offer as "id". Create/update clients send "offer_id".
+                $offerId = $offerData['offer_id'] ?? $offerData['id'] ?? null;
+                if ($offerId) {
                     $offersData[] = [
-                        'offer_id' => $offerData['offer_id'],
+                        'offer_id' => $offerId,
                         'quantity' => isset($offerData['quantity']) ? (int) $offerData['quantity'] : 1,
                     ];
                 }

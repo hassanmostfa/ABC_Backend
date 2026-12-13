@@ -153,6 +153,9 @@ class UpdateOrderRequest extends FormRequest
             'items.*.id' => 'nullable|integer|exists:order_items,id',
             'items.*.variant_id' => 'required_with:items|integer|exists:product_variants,id',
             'items.*.quantity' => 'required_with:items|integer|min:1',
+            // Kept so an edit can tell saved offer lines from normal products.
+            'items.*.is_offer' => 'sometimes|boolean',
+            'items.*.offer_line_kind' => 'sometimes|nullable|string|in:condition,reward',
         ];
     }
 
