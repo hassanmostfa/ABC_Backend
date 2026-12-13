@@ -552,11 +552,13 @@ class OrderService
             $recalculatedTotalAmount = null;
             $calculatedOfferDiscount = null;
             $itemsProvided = array_key_exists('items', $data);
-            if ($itemsProvided || $offersProvided) {
+            $cartUpdateRequested = $itemsProvided || $offersProvided;
+            if ($cartUpdateRequested) {
                 if ($itemsProvided) {
                     if (empty($data['items'])) {
-                        $hasOffers = $order->offers()->exists();
-                        if (!$hasOffers) {
+                        $hasOffersInRequest = $this->requestIncludesOffers($data);
+                        $hasOffersOnOrder = $order->offers()->exists();
+                        if (!$hasOffersInRequest && !$hasOffersOnOrder) {
                             DB::rollBack();
                             throw new \Exception('Items are required when no offers are provided.');
                         }
@@ -566,20 +568,9 @@ class OrderService
                         // so they must not be priced a second time as normal products.
                         $baseItems = $this->cartItemsExcludingOfferLines($data['items'], $order);
                     }
-                } else {
-                    // Offers-only update: keep previous normal products, rebuild offer lines fresh.
-                    $currentLines = $order->items()
-                        ->get()
-                        ->map(fn ($item) => [
-                            'id' => $item->id,
-                            'variant_id' => (int) $item->variant_id,
-                            'quantity' => (int) $item->quantity,
-                            'is_offer' => (bool) $item->is_offer,
-                            'offer_line_kind' => $item->offer_line_kind,
-                        ])
-                        ->values()
-                        ->all();
-                    $baseItems = $this->cartItemsExcludingOfferLines($currentLines, $order);
+                } elseif ($offersProvided) {
+                    // Cart edit sent offers but no items key: treat as no normal products (same as items: []).
+                    $baseItems = [];
                 }
 
                 $this->orderItemService->clearOrderItems($id);
@@ -606,6 +597,11 @@ class OrderService
                         $recalculatedTotalAmount = (float) $offerResult['totalAmount'];
                         $calculatedOfferDiscount += (float) $offerResult['offerDiscount'];
                     }
+                }
+
+                if ($orderItemsData === []) {
+                    DB::rollBack();
+                    throw new \Exception('Order must include at least one product or offer.');
                 }
 
                 $this->orderItemService->assertSufficientStock($orderItemsData);
@@ -1314,6 +1310,33 @@ class OrderService
 
             $payment->update(['status' => Payment::STATUS_CANCELLED, 'paid_at' => null]);
         }
+    }
+
+    /**
+     * Whether the update payload includes at least one offer (offers or offer_ids).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function requestIncludesOffers(array $data): bool
+    {
+        if (isset($data['offer_ids']) && is_array($data['offer_ids']) && count($data['offer_ids']) > 0) {
+            return true;
+        }
+
+        if (!isset($data['offers']) || !is_array($data['offers'])) {
+            return false;
+        }
+
+        foreach ($data['offers'] as $offerData) {
+            if (!is_array($offerData)) {
+                continue;
+            }
+            if (!empty($offerData['offer_id'] ?? $offerData['id'] ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -144,9 +144,12 @@ class UpdateOrderRequest extends FormRequest
                 'nullable',
                 'array',
                 function ($attribute, $value, $fail) {
-                    // If items are provided, they must not be empty array
-                    if (isset($value) && (empty($value) || !is_array($value) || count($value) === 0)) {
-                        $fail('Items array cannot be empty if provided.');
+                    $offerIds = $this->input('offer_ids');
+                    $offers = $this->input('offers');
+                    $hasOffers = (!empty($offerIds) && is_array($offerIds) && count($offerIds) > 0)
+                        || (!empty($offers) && is_array($offers) && count($offers) > 0);
+                    if (!$hasOffers && isset($value) && (empty($value) || !is_array($value) || count($value) === 0)) {
+                        $fail('Items are required when no offers are provided.');
                     }
                 },
             ],
