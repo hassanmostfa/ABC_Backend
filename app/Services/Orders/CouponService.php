@@ -420,7 +420,10 @@ class CouponService
             'كوبون الترحيب',
             $messageAr,
             'Welcome coupon',
-            $messageEn
+            $messageEn,
+            'Copy coupon',
+            'نسخ الكوبون',
+            $coupon->code
         );
 
         return $coupon;

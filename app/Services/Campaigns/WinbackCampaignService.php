@@ -191,7 +191,10 @@ class WinbackCampaignService
             'كوبون لك',
             $messageAr,
             'A coupon for you',
-            $messageEn
+            $messageEn,
+            'Copy coupon',
+            'نسخ الكوبون',
+            $coupon->code
         );
 
         return true;

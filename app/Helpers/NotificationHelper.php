@@ -24,7 +24,10 @@ if (!function_exists('sendNotification')) {
         ?string $titleAr = null,
         ?string $messageAr = null,
         ?string $titleEn = null,
-        ?string $messageEn = null
+        ?string $messageEn = null,
+        ?string $copyLabelEn = null,
+        ?string $copyLabelAr = null,
+        ?string $copyValue = null
     ) {
         $repository = App::make(NotificationRepositoryInterface::class);
         $sendToAdmins = (bool) config('notifications.send_to_admins', false);
@@ -34,6 +37,11 @@ if (!function_exists('sendNotification')) {
         $resolvedMessageEn = $messageEn ?? $message;
         $resolvedTitleAr = $titleAr ?? $resolvedTitleEn;
         $resolvedMessageAr = $messageAr ?? $resolvedMessageEn;
+        [$resolvedCopyLabelEn, $resolvedCopyLabelAr, $resolvedCopyValue] = notificationCopyFields(
+            $copyLabelEn,
+            $copyLabelAr,
+            $copyValue
+        );
 
         // If both are null, send to all active admins
         if ($adminId === null && $customerId === null) {
@@ -47,6 +55,9 @@ if (!function_exists('sendNotification')) {
                     'notifiable_id' => $id,
                     'type' => $type,
                     'data' => $data,
+                    'copy_label_en' => $resolvedCopyLabelEn,
+                    'copy_label_ar' => $resolvedCopyLabelAr,
+                    'copy_value' => $resolvedCopyValue,
                 ]);
                 $notification->translations()->createMany([
                     [
@@ -74,6 +85,9 @@ if (!function_exists('sendNotification')) {
                 'notifiable_id' => $adminId,
                 'type' => $type,
                 'data' => $data,
+                'copy_label_en' => $resolvedCopyLabelEn,
+                'copy_label_ar' => $resolvedCopyLabelAr,
+                'copy_value' => $resolvedCopyValue,
             ]);
             $notification->translations()->createMany([
                 [
@@ -97,6 +111,9 @@ if (!function_exists('sendNotification')) {
                 'notifiable_id' => $customerId,
                 'type' => $type,
                 'data' => $data,
+                'copy_label_en' => $resolvedCopyLabelEn,
+                'copy_label_ar' => $resolvedCopyLabelAr,
+                'copy_value' => $resolvedCopyValue,
             ]);
             $notification->translations()->createMany([
                 [
@@ -112,13 +129,98 @@ if (!function_exists('sendNotification')) {
             ]);
 
             if ($sendToFirebase) {
-                sendNotificationToFirebase($customerId, $resolvedTitleEn, $resolvedMessageEn, $type, $data, $notification->id);
+                $pushLocale = Customer::query()->whereKey($customerId)->value('current_language') === 'ar' ? 'ar' : 'en';
+                sendNotificationToFirebase(
+                    $customerId,
+                    $resolvedTitleEn,
+                    $resolvedMessageEn,
+                    $type,
+                    array_merge($data ?? [], notificationCopyPayload(
+                        $resolvedCopyLabelEn,
+                        $resolvedCopyLabelAr,
+                        $resolvedCopyValue,
+                        $pushLocale
+                    )),
+                    $notification->id
+                );
             }
 
             return $notification;
         }
 
         return null;
+    }
+}
+
+if (!function_exists('notificationBlankToNull')) {
+    function notificationBlankToNull(?string $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+
+        return $trimmed === '' ? null : $trimmed;
+    }
+}
+
+if (!function_exists('notificationCopyFields')) {
+    /**
+     * Normalize the optional copy label and value. A missing language falls back to the other.
+     *
+     * @return array{0: ?string, 1: ?string, 2: ?string}
+     */
+    function notificationCopyFields(?string $copyLabelEn, ?string $copyLabelAr, ?string $copyValue): array
+    {
+        $labelEn = notificationBlankToNull($copyLabelEn);
+        $labelAr = notificationBlankToNull($copyLabelAr);
+
+        if ($labelEn === null) {
+            $labelEn = $labelAr;
+        } elseif ($labelAr === null) {
+            $labelAr = $labelEn;
+        }
+
+        return [$labelEn, $labelAr, notificationBlankToNull($copyValue)];
+    }
+}
+
+if (!function_exists('notificationCopyLabel')) {
+    function notificationCopyLabel(?string $labelEn, ?string $labelAr, string $locale): ?string
+    {
+        $primary = $locale === 'ar' ? $labelAr : $labelEn;
+        $fallback = $locale === 'ar' ? $labelEn : $labelAr;
+        $primary = is_string($primary) ? trim($primary) : '';
+        $fallback = is_string($fallback) ? trim($fallback) : '';
+
+        if ($primary !== '') {
+            return $primary;
+        }
+
+        return $fallback !== '' ? $fallback : null;
+    }
+}
+
+if (!function_exists('notificationCopyPayload')) {
+    /**
+     * FCM data keys for the copy action. Omitted when null so the app treats them as absent.
+     *
+     * @return array<string, string>
+     */
+    function notificationCopyPayload(?string $copyLabelEn, ?string $copyLabelAr, ?string $copyValue, string $locale = 'en'): array
+    {
+        $payload = [];
+        $label = notificationCopyLabel($copyLabelEn, $copyLabelAr, $locale);
+
+        if ($label !== null) {
+            $payload['copy_label'] = $label;
+        }
+        if ($copyValue !== null && trim($copyValue) !== '') {
+            $payload['copy_value'] = trim($copyValue);
+        }
+
+        return $payload;
     }
 }
 

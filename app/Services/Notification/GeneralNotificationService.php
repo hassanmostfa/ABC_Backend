@@ -31,6 +31,11 @@ class GeneralNotificationService
     public function create(array $data, ?int $adminId = null): GeneralNotification
     {
         $isOffer = $data['type'] === GeneralNotification::TYPE_OFFER;
+        [$copyLabelEn, $copyLabelAr, $copyValue] = notificationCopyFields(
+            $data['copy_label_en'] ?? null,
+            $data['copy_label_ar'] ?? null,
+            $data['copy_value'] ?? null
+        );
 
         $generalNotification = $this->generalNotificationRepository->create([
             'admin_id' => $adminId,
@@ -40,6 +45,9 @@ class GeneralNotificationService
             'title_ar' => $data['title_ar'],
             'message_en' => $data['message_en'],
             'message_ar' => $data['message_ar'],
+            'copy_label_en' => $copyLabelEn,
+            'copy_label_ar' => $copyLabelAr,
+            'copy_value' => $copyValue,
             'status' => GeneralNotification::STATUS_PENDING,
         ]);
 
@@ -139,6 +147,9 @@ class GeneralNotificationService
                 'type' => $generalNotification->type,
                 'is_read' => false,
                 'data' => $data,
+                'copy_label_en' => $generalNotification->copy_label_en,
+                'copy_label_ar' => $generalNotification->copy_label_ar,
+                'copy_value' => $generalNotification->copy_value,
                 'general_notification_id' => $generalNotification->id,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -204,10 +215,19 @@ class GeneralNotificationService
         foreach ($customers as $customer) {
             $tokens = $tokensByCustomer->get($customer->id)?->pluck('token')->unique() ?? collect();
             $locale = $customer->current_language === 'ar' ? 'ar' : 'en';
-            $data = array_merge($generalNotification->payload(), [
-                'type' => $generalNotification->type,
-                'notification_id' => $notificationIds[$customer->id] ?? '',
-            ]);
+            $data = array_merge(
+                $generalNotification->payload(),
+                [
+                    'type' => $generalNotification->type,
+                    'notification_id' => $notificationIds[$customer->id] ?? '',
+                ],
+                notificationCopyPayload(
+                    $generalNotification->copy_label_en,
+                    $generalNotification->copy_label_ar,
+                    $generalNotification->copy_value,
+                    $locale
+                )
+            );
 
             foreach ($tokens as $token) {
                 $messages[] = [

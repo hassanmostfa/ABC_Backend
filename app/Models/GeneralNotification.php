@@ -46,6 +46,9 @@ class GeneralNotification extends Model
         'title_ar',
         'message_en',
         'message_ar',
+        'copy_label_en',
+        'copy_label_ar',
+        'copy_value',
         'status',
         'recipients_count',
         'push_sent_count',
@@ -97,6 +100,11 @@ class GeneralNotification extends Model
     public function messageFor(string $locale): string
     {
         return $locale === 'ar' ? $this->message_ar : $this->message_en;
+    }
+
+    public function copyLabelFor(string $locale): ?string
+    {
+        return notificationCopyLabel($this->copy_label_en, $this->copy_label_ar, $locale);
     }
 
     /**

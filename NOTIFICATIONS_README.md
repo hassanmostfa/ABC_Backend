@@ -122,9 +122,14 @@ Send body:
   "title_e n": "Summer offer is live",
   "title_ar": "عرض الصيف متاح الآن",
   "message_en": "Buy 2 get 1 free, this week only.",
-  "message_ar": "اشترِ 2 واحصل على 1 مجاناً، هذا الأسبوع فقط."
+  "message_ar": "اشترِ 2 واحصل على 1 مجاناً، هذا الأسبوع فقط.",
+  "copy_label_en": "Copy coupon",
+  "copy_label_ar": "نسخ الكوبون",
+  "copy_value": "SUMMER10"
 }
 ```
+
+`copy_label_en`, `copy_label_ar`, and `copy_value` are optional. Leave them out (or send `null`) when the notification has nothing to copy. A label sent in only one language is copied to the other.
 
 - `type`: `general` (no `offer_id` allowed) or `offer` (`offer_id` required).
 - The offer must be active, currently within its start/end dates, and not a subscription offer.
@@ -140,9 +145,24 @@ FCM data payload (all values are strings):
 | `notification_id` | in-app notification id (use to mark as read) | same |
 | `general_notification_id` | broadcast id | same |
 | `offer_id` | not present | offer id |
+| `copy_label` | label in the customer's language, only when set | same |
+| `copy_value` | text to copy, only when set | same |
 
 When the user taps a notification with `type = "offer"`, open offer details using `GET /api/mobile/offers/{offer_id}`.
 The same `type` and `data.offer_id` are returned by `GET /api/mobile/notifications`, so taps from the in-app notifications list should behave the same way.
+
+`GET /api/mobile/notifications` always includes these two keys (null when there is nothing to copy):
+
+```json
+{
+  "copy_label": "نسخ الكوبون",
+  "copy_value": "SUMMER10"
+}
+```
+
+`copy_label` follows the request language header (`LANG`, then `Accept-Language`). `ar` returns the Arabic label; anything else returns English. When the header is missing, it uses the customer's saved language. `copy_value` is the exact string the copy button should put on the clipboard.
+
+Show the copy action only when `copy_value` is not null. Welcome, win-back, and top-customer coupon notifications set `copy_value` to the coupon code.
 
 ## Language Behavior
 

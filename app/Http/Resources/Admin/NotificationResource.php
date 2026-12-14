@@ -61,6 +61,8 @@ class NotificationResource extends JsonResource
             'message_en' => $messageEn,
             'message_ar' => $messageAr,
             'type' => $this->type,
+            'copy_label' => notificationCopyLabel($this->copy_label_en, $this->copy_label_ar, $locale),
+            'copy_value' => $this->copy_value,
             'is_read' => (bool) $this->is_read,
             'read_at' => \format_datetime_app_tz($this->read_at),
             'data' => $this->data,

@@ -24,6 +24,9 @@ class Notification extends Model
         'is_read',
         'read_at',
         'data',
+        'copy_label_en',
+        'copy_label_ar',
+        'copy_value',
         'general_notification_id',
     ];
 

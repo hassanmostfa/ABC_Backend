@@ -29,6 +29,9 @@ class StoreGeneralNotificationRequest extends FormRequest
             'title_ar' => 'required|string|max:255',
             'message_en' => 'required|string|max:1000',
             'message_ar' => 'required|string|max:1000',
+            'copy_label_en' => 'nullable|string|max:255',
+            'copy_label_ar' => 'nullable|string|max:255',
+            'copy_value' => 'nullable|string|max:255',
         ];
     }
 

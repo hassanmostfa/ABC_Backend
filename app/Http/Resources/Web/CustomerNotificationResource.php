@@ -13,6 +13,22 @@ class CustomerNotificationResource extends JsonResource
         return ($customer && $customer->current_language === 'ar') ? 'ar' : 'en';
     }
 
+    /**
+     * Language for copy_label: LANG, then Accept-Language, then the customer's saved language.
+     */
+    protected function resolveCopyLocale(Request $request): string
+    {
+        $raw = $request->header('LANG') ?? $request->header('Accept-Language') ?? $request->header('X-Language');
+
+        if (is_string($raw) && trim($raw) !== '') {
+            $primary = strtolower(trim(explode(';', explode(',', $raw)[0])[0]));
+
+            return str_starts_with($primary, 'ar') ? 'ar' : 'en';
+        }
+
+        return $this->resolveLocale($request);
+    }
+
     protected function resolveTranslation(string $locale): ?\App\Models\NotificationTranslation
     {
         if ($this->relationLoaded('translations')) {
@@ -59,6 +75,8 @@ class CustomerNotificationResource extends JsonResource
             'message_en' => $messageEn,
             'message_ar' => $messageAr,
             'type' => $this->type,
+            'copy_label' => notificationCopyLabel($this->copy_label_en, $this->copy_label_ar, $this->resolveCopyLocale($request)),
+            'copy_value' => $this->copy_value,
             'is_read' => (bool) $this->is_read,
             'read_at' => \format_datetime_app_tz($this->read_at),
             'data' => $this->data,

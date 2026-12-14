@@ -159,7 +159,10 @@ class TopCustomerCampaignService
             'مكافأة لك',
             $messageAr,
             'A reward for you',
-            $messageEn
+            $messageEn,
+            'Copy coupon',
+            'نسخ الكوبون',
+            $coupon->code
         );
 
         return true;
