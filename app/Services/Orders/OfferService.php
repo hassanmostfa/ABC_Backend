@@ -54,6 +54,22 @@ class OfferService
     }
 
     /**
+     * Validate an offer when applying a paid deferred order edit.
+     *
+     * The edit was validated before the payment link was sent; catalog checks are not repeated here.
+     *
+     * @throws \Exception
+     */
+    public function validateOfferForDeferredEditApply(?int $offerId, ?int $customerId = null): ?Offer
+    {
+        if (!$offerId) {
+            return null;
+        }
+
+        return Offer::find($offerId);
+    }
+
+    /**
      * Ensure every active offer condition (and product reward) variant exists and is active.
      *
      * @throws \Exception
@@ -106,7 +122,12 @@ class OfferService
      * @return array
      * @throws \Exception
      */
-    public function processOfferRewards(Offer $offer, array &$orderItemsData, float $totalAmount): array
+    public function processOfferRewards(
+        Offer $offer,
+        array &$orderItemsData,
+        float $totalAmount,
+        bool $skipCatalogValidations = false
+    ): array
     {
         $offerDiscount = 0.00;
         $this->normalizeOrderItemRows($orderItemsData);
@@ -116,11 +137,15 @@ class OfferService
             $activeConditions = $offer->activeConditions()->with(['product', 'productVariant'])->get();
             foreach ($activeConditions as $condition) {
                 if ($condition->product_variant_id) {
-                    $variant = $this->resolveActiveOfferVariant(
+                    $variant = $this->resolveOfferVariant(
                         (int) $condition->product_variant_id,
                         $offer,
-                        'condition'
+                        'condition',
+                        $skipCatalogValidations
                     );
+                    if ($variant === null) {
+                        continue;
+                    }
 
                     $existingItemIndex = $this->findItemIndexByVariantId($orderItemsData, (int) $variant->id);
 
@@ -130,7 +155,7 @@ class OfferService
                         : $conditionQuantity;
 
                     $availableQuantity = (int) ($variant->quantity ?? 0);
-                    if (OrderItemService::stockCheckEnabled() && $availableQuantity < $requiredQuantity) {
+                    if (!$skipCatalogValidations && OrderItemService::stockCheckEnabled() && $availableQuantity < $requiredQuantity) {
                         DB::rollBack();
                         $productName = $variant->product->name_en ?? $variant->product->name_ar ?? 'Product';
                         $sizeInfo = $variant->size ? ' - ' . $variant->size : '';
@@ -188,11 +213,15 @@ class OfferService
             $activeRewards = $offer->activeRewards()->with(['product', 'productVariant'])->get();
             foreach ($activeRewards as $reward) {
                 if ($reward->product_variant_id) {
-                    $variant = $this->resolveActiveOfferVariant(
+                    $variant = $this->resolveOfferVariant(
                         (int) $reward->product_variant_id,
                         $offer,
-                        'reward'
+                        'reward',
+                        $skipCatalogValidations
                     );
+                    if ($variant === null) {
+                        continue;
+                    }
 
                     $productName = $variant->product->name_en ?? $variant->product->name_ar ?? 'Product';
                     if ($variant->size) {
@@ -206,7 +235,7 @@ class OfferService
                         : $rewardQuantity;
 
                     $availableQuantity = $variant->quantity ?? 0;
-                    if (OrderItemService::stockCheckEnabled() && $availableQuantity < $requiredQuantity) {
+                    if (!$skipCatalogValidations && OrderItemService::stockCheckEnabled() && $availableQuantity < $requiredQuantity) {
                         DB::rollBack();
                         $sizeInfo = $variant->size ? ' - ' . $variant->size : '';
                         throw new \Exception(
@@ -257,11 +286,15 @@ class OfferService
             $activeConditions = $offer->activeConditions()->with(['product', 'productVariant'])->get();
             foreach ($activeConditions as $condition) {
                 if ($condition->product_variant_id) {
-                    $variant = $this->resolveActiveOfferVariant(
+                    $variant = $this->resolveOfferVariant(
                         (int) $condition->product_variant_id,
                         $offer,
-                        'condition'
+                        'condition',
+                        $skipCatalogValidations
                     );
+                    if ($variant === null) {
+                        continue;
+                    }
 
                     $existingItemIndex = $this->findItemIndexByVariantId($orderItemsData, (int) $variant->id);
 
@@ -271,7 +304,7 @@ class OfferService
                         : $conditionQuantity;
 
                     $availableQuantity = (int) ($variant->quantity ?? 0);
-                    if (OrderItemService::stockCheckEnabled() && $availableQuantity < $requiredQuantity) {
+                    if (!$skipCatalogValidations && OrderItemService::stockCheckEnabled() && $availableQuantity < $requiredQuantity) {
                         DB::rollBack();
                         $productName = $variant->product->name_en ?? $variant->product->name_ar ?? 'Product';
                         $sizeInfo = $variant->size ? ' - ' . $variant->size : '';
@@ -330,7 +363,7 @@ class OfferService
             $hasVariantConditions = $activeConditions->contains(
                 fn ($condition) => !empty($condition->product_variant_id)
             );
-            if ($hasVariantConditions && empty($conditionDeltas)) {
+            if ($hasVariantConditions && empty($conditionDeltas) && !$skipCatalogValidations) {
                 DB::rollBack();
                 throw new \Exception('Offer conditions could not be applied.');
             }
@@ -665,19 +698,33 @@ class OfferService
         }
     }
 
-    private function resolveActiveOfferVariant(int $variantId, Offer $offer, string $role = 'condition'): ProductVariant
-    {
+    private function resolveOfferVariant(
+        int $variantId,
+        Offer $offer,
+        string $role,
+        bool $skipCatalogValidations
+    ): ?ProductVariant {
         $variant = ProductVariant::with('product')->find($variantId);
         if (!$variant) {
+            if ($skipCatalogValidations) {
+                return null;
+            }
             DB::rollBack();
             throw new \Exception("Offer {$role} product variant not found.");
         }
-        if (!$variant->is_active) {
+        if (!$skipCatalogValidations && !$variant->is_active) {
             DB::rollBack();
             $this->throwInactiveVariantException($offer, $variant, $role);
         }
 
         return $variant;
+    }
+
+    private function resolveActiveOfferVariant(int $variantId, Offer $offer, string $role = 'condition'): ProductVariant
+    {
+        $variant = $this->resolveOfferVariant($variantId, $offer, $role, false);
+
+        return $variant ?? throw new \RuntimeException("Offer {$role} product variant not found.");
     }
 
     private function throwInactiveVariantException(Offer $offer, ProductVariant $variant, string $role = 'condition'): void

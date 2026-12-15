@@ -486,6 +486,8 @@ class OrderService
                 throw new \Exception('Order not found');
             }
 
+            $applyPaidDeferredEdit = $applyingEdit !== null;
+
             // Get current order state
             $currentOrder = $this->orderRepository->findById($id);
             $oldStatus = $currentOrder ? $currentOrder->status : null;
@@ -500,7 +502,7 @@ class OrderService
             // Get payment method from root level
             $paymentMethod = $data['payment_method'] ?? null;
             // Normalize payment method to allowed values for orders table
-            if ($paymentMethod === 'credit') {
+            if ($paymentMethod === 'credit' && !$applyPaidDeferredEdit) {
                 $resolvedCustomerId = (int) ($customerId ?? 0);
                 $creditCustomer = $resolvedCustomerId > 0
                     ? $this->customerRepository->findById($resolvedCustomerId)
@@ -542,7 +544,7 @@ class OrderService
             // Sync offers first when provided so line rebuild uses the final offer set.
             $offersProvided = array_key_exists('offers', $data) || array_key_exists('offer_ids', $data);
             if ($offersProvided) {
-                $offersToSync = $this->resolveOffersToSync($data, $customerId);
+                $offersToSync = $this->resolveOffersToSync($data, $customerId, $applyingEdit === null);
                 $order->offers()->sync($offersToSync);
                 $order->unsetRelation('offers');
             }
@@ -578,7 +580,7 @@ class OrderService
                 $orderItemsData = [];
                 $recalculatedTotalAmount = 0.0;
                 if (!empty($baseItems)) {
-                    $result = $this->orderItemService->processItems($baseItems);
+                    $result = $this->orderItemService->processItems($baseItems, $applyPaidDeferredEdit);
                     $orderItemsData = $result['orderItemsData'];
                     $recalculatedTotalAmount = (float) $result['totalAmount'];
                 }
@@ -591,7 +593,8 @@ class OrderService
                         $offerResult = $this->offerService->processOfferRewards(
                             $currentOffer,
                             $orderItemsData,
-                            $recalculatedTotalAmount
+                            $recalculatedTotalAmount,
+                            $applyPaidDeferredEdit
                         );
                         $orderItemsData = $offerResult['orderItemsData'];
                         $recalculatedTotalAmount = (float) $offerResult['totalAmount'];
@@ -599,12 +602,14 @@ class OrderService
                     }
                 }
 
-                if ($orderItemsData === []) {
+                if ($orderItemsData === [] && !$applyPaidDeferredEdit) {
                     DB::rollBack();
                     throw new \Exception('Order must include at least one product or offer.');
                 }
 
-                $this->orderItemService->assertSufficientStock($orderItemsData);
+                if (!$applyPaidDeferredEdit) {
+                    $this->orderItemService->assertSufficientStock($orderItemsData);
+                }
                 $this->orderItemService->applyLineTax($orderItemsData);
                 $this->orderItemService->createOrderItems($id, $orderItemsData);
                 $this->orderRepository->update($id, ['total_amount' => $recalculatedTotalAmount]);
@@ -629,7 +634,8 @@ class OrderService
                 $order,
                 $currentTotalAmount,
                 $offerDiscount,
-                $currentInvoice
+                $currentInvoice,
+                $applyPaidDeferredEdit
             );
 
             // Same basis as create: minimums use the payable value after offer/coupon/points discounts.
@@ -640,17 +646,19 @@ class OrderService
             $charityId = $data['charity_id'] ?? $order->charity_id;
             $customerId = $data['customer_id'] ?? $order->customer_id;
 
-            if ($charityId) {
-                $minimumCharityOrder = (float) \App\Models\Setting::getValue('minimum_charity_order', 13);
-                if ($finalAmountAfterAllDiscounts < $minimumCharityOrder) {
-                    DB::rollBack();
-                    throw new \Exception("Minimum charity order amount is {$minimumCharityOrder}. Current order amount is {$finalAmountAfterAllDiscounts}.");
-                }
-            } elseif ($customerId) {
-                $minimumHomeOrder = (float) \App\Models\Setting::getValue('minimum_home_order', 5);
-                if ($finalAmountAfterAllDiscounts < $minimumHomeOrder) {
-                    DB::rollBack();
-                    throw new \Exception("Minimum home order amount is {$minimumHomeOrder}. Current order amount is {$finalAmountAfterAllDiscounts}.");
+            if (!$applyPaidDeferredEdit) {
+                if ($charityId) {
+                    $minimumCharityOrder = (float) \App\Models\Setting::getValue('minimum_charity_order', 13);
+                    if ($finalAmountAfterAllDiscounts < $minimumCharityOrder) {
+                        DB::rollBack();
+                        throw new \Exception("Minimum charity order amount is {$minimumCharityOrder}. Current order amount is {$finalAmountAfterAllDiscounts}.");
+                    }
+                } elseif ($customerId) {
+                    $minimumHomeOrder = (float) \App\Models\Setting::getValue('minimum_home_order', 5);
+                    if ($finalAmountAfterAllDiscounts < $minimumHomeOrder) {
+                        DB::rollBack();
+                        throw new \Exception("Minimum home order amount is {$minimumHomeOrder}. Current order amount is {$finalAmountAfterAllDiscounts}.");
+                    }
                 }
             }
 
@@ -761,11 +769,15 @@ class OrderService
                     }
                 } elseif ($paymentMethodChangedToWallet) {
                     // Payment method changed to wallet - validate and deduct new amount
-                    $this->walletService->validateBalance($order->customer_id, $newAmountDue);
+                    if (!$applyPaidDeferredEdit) {
+                        $this->walletService->validateBalance($order->customer_id, $newAmountDue);
+                    }
                     $this->walletService->deductBalance($order->customer_id, $newAmountDue);
                 } elseif ($isWalletPayment && !$wasPaidWithWallet) {
                     // Already wallet payment but wasn't paid yet - validate and deduct
-                    $this->walletService->validateBalance($order->customer_id, $newAmountDue);
+                    if (!$applyPaidDeferredEdit) {
+                        $this->walletService->validateBalance($order->customer_id, $newAmountDue);
+                    }
                     $this->walletService->deductBalance($order->customer_id, $newAmountDue);
                 }
             }
@@ -1459,7 +1471,7 @@ class OrderService
      * @param  array<string, mixed>  $data
      * @return array<int, array{quantity: int}>
      */
-    protected function resolveOffersToSync(array $data, mixed $customerId): array
+    protected function resolveOffersToSync(array $data, mixed $customerId, bool $requireActiveOffers = true): array
     {
         $offersData = [];
 
@@ -1488,7 +1500,9 @@ class OrderService
 
         $offersToSync = [];
         foreach ($offersData as $offerData) {
-            $offer = $this->offerService->validateOffer($offerData['offer_id'], $customerId);
+            $offer = $requireActiveOffers
+                ? $this->offerService->validateOffer($offerData['offer_id'], $customerId)
+                : $this->offerService->validateOfferForDeferredEditApply($offerData['offer_id'], $customerId);
             if ($offer) {
                 $offersToSync[$offer->id] = ['quantity' => max(1, (int) $offerData['quantity'])];
             }
@@ -2110,8 +2124,13 @@ class OrderService
         Order $order,
         float $totalAmount,
         float $offerDiscount,
-        ?Invoice $currentInvoice
+        ?Invoice $currentInvoice,
+        bool $applyPaidDeferredEdit = false
     ): float {
+        if ($applyPaidDeferredEdit) {
+            return (float) ($currentInvoice->coupons_discount ?? 0.00);
+        }
+
         if (array_key_exists('coupon_code', $data)) {
             $couponCode = trim((string) ($data['coupon_code'] ?? ''));
             if ($couponCode === '') {

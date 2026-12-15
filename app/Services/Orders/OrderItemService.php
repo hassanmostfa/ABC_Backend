@@ -38,7 +38,7 @@ class OrderItemService
      * @return array
      * @throws \Exception
      */
-    public function processItems(array $items): array
+    public function processItems(array $items, bool $skipCatalogValidations = false): array
     {
         $mergedItems = [];
         foreach ($items as $item) {
@@ -64,11 +64,14 @@ class OrderItemService
             $variant = $variants->get($item['variant_id']);
             
             if (!$variant) {
+                if ($skipCatalogValidations) {
+                    continue;
+                }
                 DB::rollBack();
                 throw new \Exception('Variant not found: ' . $item['variant_id']);
             }
 
-            if (!$variant->is_active) {
+            if (!$skipCatalogValidations && !$variant->is_active) {
                 DB::rollBack();
                 throw new \Exception('Variant is not active: ' . $item['variant_id']);
             }
@@ -76,7 +79,7 @@ class OrderItemService
             $quantity = $item['quantity'];
             
             $availableQuantity = $variant->quantity ?? 0;
-            if (self::stockCheckEnabled() && $availableQuantity < $quantity) {
+            if (!$skipCatalogValidations && self::stockCheckEnabled() && $availableQuantity < $quantity) {
                 DB::rollBack();
                 $productName = $variant->product->name_en ?? $variant->product->name_ar ?? 'Product';
                 $sizeInfo = $variant->size ? ' - ' . $variant->size : '';
