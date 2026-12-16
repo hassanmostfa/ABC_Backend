@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Mobile;
 
+use App\Support\Money;
 use App\Support\SubscriptionSize;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -96,8 +97,8 @@ class OfferResource extends JsonResource
             'title' => $lang === 'ar' ? $this->title_ar : $this->title_en,
             'description' => $lang === 'ar' ? $this->description_ar : $this->description_en,
             'in_stock' => $this->isOfferInStock(),
-            'price_before_discount' => round($priceBeforeDiscount, 3),
-            'price_after_discount' => round($priceAfterDiscount, 3),
+            'price_before_discount' => Money::format($priceBeforeDiscount),
+            'price_after_discount' => Money::format($priceAfterDiscount),
             'sizes' => SubscriptionSize::fromOffer($this->resource),
             'conditions' => $this->conditions->map(function ($condition) use ($lang) {
                 $product = $condition->product;
@@ -115,7 +116,7 @@ class OfferResource extends JsonResource
                     'size' => SubscriptionSize::label($variant?->size, $condition->quantity),
                     'variant_short_item' => $variant ? $variant->short_item : null,
                     'variant_sku' => $variant ? $variant->sku : null,
-                    'price' => $originalPrice,
+                    'price' => Money::formatOrNull($originalPrice),
                     'available_quantity' => $variant ? $variant->quantity : null,
                     'image' => $variant && $variant->image ? $this->getFileUrl($variant->image, 'public', 'no-image.png') : null,
                     'variant_is_active' => $variant ? (bool) $variant->is_active : null,
@@ -140,12 +141,12 @@ class OfferResource extends JsonResource
                     'size' => SubscriptionSize::label($variant?->size, $reward->quantity),
                     'variant_short_item' => $variant ? $variant->short_item : null,
                     'variant_sku' => $variant ? $variant->sku : null,
-                    'price' => $originalPrice,
+                    'price' => Money::formatOrNull($originalPrice),
                     'available_quantity' => $variant ? $variant->quantity : null,
                     'image' => $variant && $variant->image ? $this->getFileUrl($variant->image, 'public', 'no-image.png') : null,
                     'variant_is_active' => $variant ? (bool) $variant->is_active : null,
                     'reward_quantity' => $reward->quantity,
-                    'discount_amount' => $reward->discount_amount ? (float) $reward->discount_amount : null,
+                    'discount_amount' => $reward->discount_amount ? Money::format($reward->discount_amount) : null,
                     'discount_type' => $reward->discount_type,
                     'is_active' => (bool) $reward->is_active,
                 ];

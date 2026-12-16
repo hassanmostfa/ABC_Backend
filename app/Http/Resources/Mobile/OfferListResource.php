@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Mobile;
 
+use App\Support\Money;
 use App\Support\SubscriptionSize;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -95,8 +96,8 @@ class OfferListResource extends JsonResource
             'title' => $lang === 'ar' ? $this->title_ar : $this->title_en,
             'description' => $lang === 'ar' ? $this->description_ar : $this->description_en,
             'in_stock' => $this->isOfferInStock(),
-            'price_before_discount' => round($priceBeforeDiscount, 3),
-            'price_after_discount' => round($priceAfterDiscount, 3),
+            'price_before_discount' => Money::format($priceBeforeDiscount),
+            'price_after_discount' => Money::format($priceAfterDiscount),
             'image' => $this->getFileUrl($this->image, 'public', 'no-image.png'),
             'sizes' => SubscriptionSize::fromOffer($this->resource),
             'type' => $this->type,

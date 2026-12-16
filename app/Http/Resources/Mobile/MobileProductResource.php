@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Mobile;
 
+use App\Support\Money;
 use App\Traits\ManagesFileUploads;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -48,7 +49,7 @@ class MobileProductResource extends JsonResource
                         'product_packaging' => $variant->packagingSummary(),
                         'quantity' => (int) $variant->quantity,
                         'in_stock' => ((int) $variant->quantity > 0 && (bool) $variant->is_active),
-                        'price' => (float) $variant->price,
+                        'price' => Money::format($variant->price),
                         'image' => $variant->image ? $this->getFileUrl($variant->image, 'public', 'no-image.png') : null,
                         'is_active' => (bool) $variant->is_active,
                         'sort_order' => (int) $variant->sort_order,
