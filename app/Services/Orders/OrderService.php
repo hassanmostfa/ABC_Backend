@@ -518,7 +518,7 @@ class OrderService
                 : null;
             
             // Update the order (excluding items, total_amount, offer_ids, and offers)
-            $orderData = Arr::except($data, ['items', 'total_amount', 'used_points', 'offer_ids', 'offers', 'src']);
+            $orderData = Arr::except($data, ['items', 'total_amount', 'used_points', 'offer_ids', 'offers', 'src', 'coupon_code', 'coupons_discount']);
             // Add payment_method to order data if it's a valid value
             if ($paymentMethodForOrder) {
                 $orderData['payment_method'] = $paymentMethodForOrder;
@@ -637,6 +637,10 @@ class OrderService
                 $currentInvoice,
                 $applyPaidDeferredEdit
             );
+
+            // Keep the resolved discount in the payload parked with a deferred edit, so applying
+            // it after payment reuses this exact amount instead of the pre-edit invoice discount.
+            $requestedData['coupons_discount'] = $couponsDiscount;
 
             // Same basis as create: minimums use the payable value after offer/coupon/points discounts.
             $finalAmountAfterAllDiscounts = max(
@@ -2116,7 +2120,15 @@ class OrderService
     }
 
     /**
-     * Resolve coupon discount on order update (ignore client coupons_discount).
+     * Resolve coupon discount on order update so the invoice amount due and any payment
+     * link generated for the edit always include the coupon:
+     *  - a deferred edit being applied reuses the discount resolved when it was parked
+     *    (stored in its payload), not the pre-edit invoice discount;
+     *  - an explicit coupon_code is resolved from the coupon itself;
+     *  - a coupons_discount amount sent by the dashboard edit form is honoured (orders
+     *    store no coupon_code to re-resolve from), capped at the post-offer total;
+     *  - otherwise the order's existing coupon discount carries over (capped the same
+     *    way) instead of being dropped when items/offers are rebuilt.
      */
     protected function resolveCouponsDiscountForOrderUpdate(
         int $orderId,
@@ -2127,8 +2139,14 @@ class OrderService
         ?Invoice $currentInvoice,
         bool $applyPaidDeferredEdit = false
     ): float {
+        $postOfferTotal = max(0.0, $totalAmount - $offerDiscount);
+
         if ($applyPaidDeferredEdit) {
-            return (float) ($currentInvoice->coupons_discount ?? 0.00);
+            if (array_key_exists('coupons_discount', $data) && is_numeric($data['coupons_discount'])) {
+                return min(max(0.0, (float) $data['coupons_discount']), $postOfferTotal);
+            }
+
+            return min((float) ($currentInvoice->coupons_discount ?? 0.00), $postOfferTotal);
         }
 
         if (array_key_exists('coupon_code', $data)) {
@@ -2155,11 +2173,11 @@ class OrderService
             return $resolution['coupons_discount'];
         }
 
-        if (isset($data['items']) || isset($data['offer_ids']) || isset($data['offers'])) {
-            return 0.0;
+        if (array_key_exists('coupons_discount', $data) && is_numeric($data['coupons_discount'])) {
+            return min(max(0.0, (float) $data['coupons_discount']), $postOfferTotal);
         }
 
-        return (float) ($currentInvoice->coupons_discount ?? 0.00);
+        return min((float) ($currentInvoice->coupons_discount ?? 0.00), $postOfferTotal);
     }
 
     /**

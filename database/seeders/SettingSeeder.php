@@ -117,6 +117,23 @@ class SettingSeeder extends Seeder
                 'key' => 'credit_card_customer_code',
                 'value' => '',
             ],
+            // Payment method visibility: 1 = true (shown), 0 = false (hidden)
+            [
+                'key' => 'cash_payment_enabled',
+                'value' => '1',
+            ],
+            [
+                'key' => 'wallet_payment_enabled',
+                'value' => '1',
+            ],
+            [
+                'key' => 'credit_card_payment_enabled',
+                'value' => '1',
+            ],
+            [
+                'key' => 'knet_payment_enabled',
+                'value' => '1',
+            ],
             // Referral Settings
             [
                 'key' => 'referral_points',

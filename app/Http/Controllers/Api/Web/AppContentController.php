@@ -69,6 +69,49 @@ class AppContentController extends BaseApiController
     }
 
     /**
+     * Get order-related settings: tax, delivery_price, minimum_home_order, app ordering status
+     * and payment method visibility (true = shown, false = hidden).
+     */
+    public function getOrderSettings(Request $request): JsonResponse
+    {
+        $locale = $this->getLocaleFromRequest($request);
+        $paymentMethods = Setting::paymentMethodEnabledSettings();
+
+        return $this->successResponse(
+            [
+                'tax' => (float) Setting::getValue('tax', 0.15),
+                'delivery_price' => (float) Setting::getValue('delivery_price', 0),
+                'minimum_home_order' => (float) Setting::getValue('minimum_home_order', 0),
+                'ordering_enabled' => (bool) (Setting::getValue('app_ordering_enabled', '1') === '1' || Setting::getValue('app_ordering_enabled', '1') === 1),
+                'ordering_disabled_message' => (string) Setting::getTranslatedValue('app_ordering_disabled_message', $locale, ''),
+                'cash_payment_enabled' => $paymentMethods['cash'],
+                'wallet_payment_enabled' => $paymentMethods['wallet'],
+                'credit_card_payment_enabled' => $paymentMethods['credit_card'],
+                'knet_payment_enabled' => $paymentMethods['knet'],
+            ],
+            'Order settings retrieved successfully'
+        );
+    }
+
+    /**
+     * Public payment method visibility flags (no auth): true = shown, false = hidden.
+     */
+    public function getPaymentMethods(): JsonResponse
+    {
+        $paymentMethods = Setting::paymentMethodEnabledSettings();
+
+        return $this->successResponse(
+            [
+                'cash_payment_enabled' => $paymentMethods['cash'],
+                'wallet_payment_enabled' => $paymentMethods['wallet'],
+                'credit_card_payment_enabled' => $paymentMethods['credit_card'],
+                'knet_payment_enabled' => $paymentMethods['knet'],
+            ],
+            'Payment methods settings retrieved successfully'
+        );
+    }
+
+    /**
      * Display a listing of active offers with pagination and filters.
      * Response shape matches the mobile offers index API.
      */

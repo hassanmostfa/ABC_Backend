@@ -119,6 +119,24 @@ class AppContentController extends BaseApiController
     }
 
     /**
+     * Public payment method visibility flags (no auth): true = shown, false = hidden.
+     */
+    public function getPaymentMethods(): JsonResponse
+    {
+        $paymentMethods = Setting::paymentMethodEnabledSettings();
+
+        return $this->successResponse(
+            [
+                'cash_payment_enabled' => $paymentMethods['cash'],
+                'wallet_payment_enabled' => $paymentMethods['wallet'],
+                'credit_card_payment_enabled' => $paymentMethods['credit_card'],
+                'knet_payment_enabled' => $paymentMethods['knet'],
+            ],
+            'Payment methods settings retrieved successfully'
+        );
+    }
+
+    /**
      * Get order-related settings: tax, delivery_price, minimum_home_order, app ordering status.
      */
     public function getOrderSettings(Request $request): JsonResponse
@@ -129,6 +147,7 @@ class AppContentController extends BaseApiController
         $minimumHomeOrder = (float) Setting::getValue('minimum_home_order', 0);
         $orderingEnabled = (bool) (Setting::getValue('app_ordering_enabled', '1') === '1' || Setting::getValue('app_ordering_enabled', '1') === 1);
         $orderingDisabledMessage = (string) Setting::getTranslatedValue('app_ordering_disabled_message', $locale, '');
+        $paymentMethods = Setting::paymentMethodEnabledSettings();
 
         return $this->successResponse(
             [
@@ -138,6 +157,11 @@ class AppContentController extends BaseApiController
                 'ordering_enabled' => $orderingEnabled,
                 'ordering_disabled_message' => $orderingDisabledMessage,
                 'delivery_schedule' => $this->deliverySlotService->getScheduleSettings(),
+                // Payment method visibility: true = shown, false = hidden (settings: *_payment_enabled)
+                'cash_payment_enabled' => $paymentMethods['cash'],
+                'wallet_payment_enabled' => $paymentMethods['wallet'],
+                'credit_card_payment_enabled' => $paymentMethods['credit_card'],
+                'knet_payment_enabled' => $paymentMethods['knet'],
             ],
             'Order settings retrieved successfully'
         );

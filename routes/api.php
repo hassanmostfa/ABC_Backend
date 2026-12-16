@@ -547,6 +547,8 @@ Route::controller(WebSliderController::class)->prefix('sliders')->group(function
 // Web App Content Routes (Public)
 Route::controller(WebAppContentController::class)->group(function () {
    Route::get('/about', 'getAbout');
+   Route::get('/order-settings', 'getOrderSettings');
+   Route::get('/payment-methods', 'getPaymentMethods');
    Route::get('/terms-and-conditions', 'getTermsAndConditions');
    Route::get('/offers', 'getOffers');
    Route::get('/offers/{id}', 'getOfferDetails')->whereNumber('id');
@@ -645,6 +647,7 @@ Route::prefix('mobile/app-content')->group(function () {
       Route::get('/faqs', [MobileAppContentController::class, 'getFaqs']);
       Route::get('/order-settings', [MobileAppContentController::class, 'getOrderSettings']);
       Route::get('/update-settings', [MobileAppContentController::class, 'getUpdateSettings']);
+      Route::get('/payment-methods', [MobileAppContentController::class, 'getPaymentMethods']);
    });
 
 Route::prefix('mobile/products')->group(function () {

@@ -54,6 +54,12 @@ class SettingsController extends BaseApiController
                     && in_array($settingData['key'] ?? null, Setting::EMAIL_LIST_KEYS, true)
                     && is_array($settingData['value'] ?? null)) {
                     $settingData['value'] = json_encode(array_values($settingData['value']));
+                } elseif (is_array($settingData)
+                    && in_array($settingData['key'] ?? null, Setting::PAYMENT_METHOD_ENABLED_KEYS, true)
+                    && array_key_exists('value', $settingData)
+                    && $settingData['value'] !== null) {
+                    // Accept true/false, 1/0 or 'true'/'false' from the admin panel, store as '1'/'0'
+                    $settingData['value'] = Setting::parseBoolean($settingData['value'], true) ? '1' : '0';
                 }
                 return $settingData;
             }, (array) $request->input('settings', []))]);

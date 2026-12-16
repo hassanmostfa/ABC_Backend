@@ -20,6 +20,17 @@ class Setting extends Model
     const EMAIL_LIST_KEYS = ['complaint_action_emails'];
 
     /**
+     * Payment method visibility toggles: '1' = true (shown), '0' = false (hidden).
+     * Maps the method name used by clients to its setting key.
+     */
+    const PAYMENT_METHOD_ENABLED_KEYS = [
+        'cash' => 'cash_payment_enabled',
+        'wallet' => 'wallet_payment_enabled',
+        'credit_card' => 'credit_card_payment_enabled',
+        'knet' => 'knet_payment_enabled',
+    ];
+
+    /**
      * The attributes that are mass assignable.
      *
      * @var array<int, string>
@@ -106,5 +117,78 @@ class Setting extends Model
         $setting = self::where('key', $key)->first();
 
         return $setting ? self::parseEmailList($setting->value) : $default;
+    }
+
+    /**
+     * Parse a stored/admin-supplied boolean ('1'/'true'/'yes' = true, '0'/'false'/'no' = false).
+     */
+    public static function parseBoolean($value, bool $default = false): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if (is_int($value)) {
+            return $value === 1 ? true : ($value === 0 ? false : $default);
+        }
+
+        if (is_string($value)) {
+            $normalized = strtolower(trim($value));
+
+            if (in_array($normalized, ['1', 'true', 'yes', 'on'], true)) {
+                return true;
+            }
+
+            if (in_array($normalized, ['0', 'false', 'no', 'off', ''], true)) {
+                return false;
+            }
+        }
+
+        return $default;
+    }
+
+    /**
+     * Get a setting as a boolean; $default only applies when the row is missing
+     * or the stored value cannot be parsed.
+     */
+    public static function getBoolean(string $key, bool $default = false): bool
+    {
+        $setting = self::where('key', $key)->first();
+
+        return $setting ? self::parseBoolean($setting->value, $default) : $default;
+    }
+
+    /**
+     * Whether a payment method is enabled (shown) in settings.
+     * Accepts 'cash', 'wallet', 'credit_card'/'credit'/'cc' and 'knet'.
+     * Unknown methods and missing rows default to true (shown), preserving current behaviour.
+     */
+    public static function isPaymentMethodEnabled(string $method): bool
+    {
+        $method = strtolower(trim($method));
+
+        if (in_array($method, ['credit', 'cc'], true)) {
+            $method = 'credit_card';
+        }
+
+        $key = self::PAYMENT_METHOD_ENABLED_KEYS[$method] ?? null;
+
+        return $key ? self::getBoolean($key, true) : true;
+    }
+
+    /**
+     * Payment method visibility as booleans, e.g. ['cash' => true, 'wallet' => false, ...].
+     *
+     * @return array<string, bool>
+     */
+    public static function paymentMethodEnabledSettings(): array
+    {
+        $result = [];
+
+        foreach (self::PAYMENT_METHOD_ENABLED_KEYS as $method => $key) {
+            $result[$method] = self::getBoolean($key, true);
+        }
+
+        return $result;
     }
 }
