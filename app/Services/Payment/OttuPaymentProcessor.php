@@ -778,6 +778,16 @@ class OttuPaymentProcessor
                             'paid_at' => now('Asia/Kuwait'),
                             'status' => 'paid',
                         ]);
+                    } else {
+                        Log::warning('Ottu payment completed but net paid does not cover invoice amount due; invoice left unpaid', [
+                            'order_id' => $order->id,
+                            'order_number' => $order->order_number,
+                            'invoice_id' => $invoiceLocked->id,
+                            'amount_due' => (float) $invoiceLocked->amount_due,
+                            'net_paid' => $totalPaid,
+                            'this_payment_amount' => $amount,
+                            'track_id' => $storedTrackId,
+                        ]);
                     }
                 }
             }
