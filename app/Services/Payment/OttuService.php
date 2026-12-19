@@ -962,11 +962,6 @@ class OttuService
     }
 
     /**
-     * Retrieve payment transaction status from Ottu.
-     *
-     * @return array{gateway_status_raw: mixed, is_success: bool, is_failed: bool, amount: float|null, currency: string|null, track_id: string, receipt_id: string|null, payment_id: string|null, tran_id: string|null, requested_order_id: string|null}
-     */
-    /**
      * Cancel an unpaid Ottu checkout session (created / pending / attempted / cod).
      *
      * @return array{success: bool, already_cancelled: bool, status: int|null, body: mixed, error: string|null}
@@ -1121,6 +1116,11 @@ class OttuService
         return (bool) ($status['is_success'] ?? false);
     }
 
+    /**
+     * Retrieve payment transaction status from Ottu.
+     *
+     * @return array{gateway_status_raw: mixed, gateway_state: mixed, is_success: bool, is_failed: bool, is_attempted: bool, amount: float|null, currency: string|null, track_id: string, receipt_id: string|null, payment_id: string|null, tran_id: string|null, requested_order_id: string|null}
+     */
     public function getPaymentStatus(string $sessionId): array
     {
         $url = $this->checkoutStatusEndpoint($sessionId);
@@ -1166,7 +1166,7 @@ class OttuService
     /**
      * Poll Ottu until the transaction reaches a terminal state or attempts are exhausted.
      *
-     * @return array{gateway_status_raw: mixed, is_success: bool, is_failed: bool, amount: float|null, currency: string|null, track_id: string, receipt_id: string|null, payment_id: string|null, tran_id: string|null, requested_order_id: string|null}
+     * @return array{gateway_status_raw: mixed, is_success: bool, is_failed: bool, is_attempted: bool, amount: float|null, currency: string|null, track_id: string, receipt_id: string|null, payment_id: string|null, tran_id: string|null, requested_order_id: string|null}
      */
     public function getPaymentStatusWithRetries(string $sessionId, int $maxAttempts = 6, int $delaySeconds = 1): array
     {
@@ -1174,7 +1174,7 @@ class OttuService
 
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             $last = $this->getPaymentStatus($sessionId);
-            if ($last['is_success'] || $last['is_failed']) {
+            if ($last['is_success'] || $last['is_failed'] || ($last['is_attempted'] ?? false)) {
                 return $last;
             }
 
@@ -1187,7 +1187,7 @@ class OttuService
     }
 
     /**
-     * @return array{gateway_status_raw: mixed, is_success: bool, is_failed: bool, amount: float|null, currency: string|null, track_id: string, receipt_id: string|null, payment_id: string|null, tran_id: string|null, requested_order_id: string|null}
+     * @return array{gateway_status_raw: mixed, is_success: bool, is_failed: bool, is_attempted: bool, amount: float|null, currency: string|null, track_id: string, receipt_id: string|null, payment_id: string|null, tran_id: string|null, requested_order_id: string|null}
      */
     public function buildStatusResultFromWebhook(array $payload, string $sessionId): array
     {
@@ -1195,7 +1195,7 @@ class OttuService
     }
 
     /**
-     * @return array{gateway_status_raw: mixed, is_success: bool, is_failed: bool, amount: float|null, currency: string|null, track_id: string, reference_number: string|null, receipt_id: string|null, payment_id: string|null, tran_id: string|null, requested_order_id: string|null}
+     * @return array{gateway_status_raw: mixed, gateway_state: mixed, is_success: bool, is_failed: bool, is_attempted: bool, amount: float|null, currency: string|null, track_id: string, reference_number: string|null, receipt_id: string|null, payment_id: string|null, tran_id: string|null, requested_order_id: string|null}
      */
     protected function buildStatusResultFromCheckoutBody(array $body, string $sessionId): array
     {
@@ -1208,8 +1208,10 @@ class OttuService
 
         return [
             'gateway_status_raw' => $result ?? $state,
+            'gateway_state' => $state,
             'is_success' => $this->isSuccessfulPayment($result, $state, $body),
             'is_failed' => $this->isFailedPayment($result, $state),
+            'is_attempted' => $this->isAttemptedPayment($result, $state),
             'amount' => isset($body['amount']) ? (float) $body['amount'] : null,
             'currency' => isset($body['currency_code']) ? (string) $body['currency_code'] : null,
             'track_id' => $sessionId,
@@ -1254,6 +1256,18 @@ class OttuService
 
         return in_array($resultLower, self::FAILED_STATUS_VALUES, true)
             || in_array($stateLower, self::FAILED_STATUS_VALUES, true);
+    }
+
+    /**
+     * Ottu "attempted" means the last payment try failed and the link can still
+     * be retried. It is not a successful payment.
+     */
+    public function isAttemptedPayment(mixed $result, mixed $state): bool
+    {
+        $resultLower = is_string($result) ? strtolower(trim($result)) : '';
+        $stateLower = is_string($state) ? strtolower(trim($state)) : '';
+
+        return $resultLower === 'attempted' || $stateLower === 'attempted';
     }
 
     /**

@@ -15,11 +15,14 @@ use App\Repositories\Orders\OrderRepositoryInterface;
 use App\Models\Invoice;
 use App\Models\Order;
 use App\Models\OrderCheckout;
+use App\Models\OrderPendingEdit;
 use App\Models\Payment;
 use App\Models\PaymentGatewayEvent;
 use App\Models\Wallet;
+use App\Services\Orders\OrderPendingEditService;
 use App\Services\Payment\OttuPaymentProcessor;
 use App\Services\Payment\OttuService;
+use App\Services\Payment\PaymentCallbackOutcomeResolver;
 use App\Services\Wallet\WalletChargeService;
 use App\Support\PaymentCreatorResolver;
 use Illuminate\Http\Request;
@@ -37,6 +40,8 @@ class PaymentController extends BaseApiController
     protected $walletChargeService;
     protected $ottuService;
     protected $ottuPaymentProcessor;
+    protected $paymentCallbackOutcomeResolver;
+    protected $orderPendingEditService;
 
     public function __construct(
         PaymentRepositoryInterface $paymentRepository,
@@ -44,7 +49,9 @@ class PaymentController extends BaseApiController
         OrderRepositoryInterface $orderRepository,
         WalletChargeService $walletChargeService,
         OttuService $ottuService,
-        OttuPaymentProcessor $ottuPaymentProcessor
+        OttuPaymentProcessor $ottuPaymentProcessor,
+        PaymentCallbackOutcomeResolver $paymentCallbackOutcomeResolver,
+        OrderPendingEditService $orderPendingEditService
     ) {
         $this->paymentRepository = $paymentRepository;
         $this->invoiceRepository = $invoiceRepository;
@@ -52,6 +59,8 @@ class PaymentController extends BaseApiController
         $this->walletChargeService = $walletChargeService;
         $this->ottuService = $ottuService;
         $this->ottuPaymentProcessor = $ottuPaymentProcessor;
+        $this->paymentCallbackOutcomeResolver = $paymentCallbackOutcomeResolver;
+        $this->orderPendingEditService = $orderPendingEditService;
     }
 
     /**
@@ -540,13 +549,13 @@ class PaymentController extends BaseApiController
     }
 
     /**
-     * Handle payment success redirect from Ottu (browser callback).
+     * Handle the Ottu browser return. Ottu always redirects here after a
+     * payment attempt, including failed attempts (state "attempted").
      * Never trust the redirect alone: verify HMAC when present and always
      * check the transaction status with the Ottu API. The success page is
-     * shown only when the gateway confirms the transaction is paid (see
-     * resolvePaymentOutcomeState); a verified payment is applied to the
-     * invoice before that, and any application failure is logged for
-     * webhook/admin-sync follow-up.
+     * shown only when this session is paid (see resolvePaymentOutcomeState);
+     * a verified payment is applied before that, and any application failure
+     * is logged for webhook/admin-sync follow-up.
      */
     public function success(Request $request): JsonResponse|View|RedirectResponse
     {
@@ -675,18 +684,18 @@ class PaymentController extends BaseApiController
 
     /**
      * Decide the browser-redirect outcome: 'paid', 'pending' or 'failed'.
-     * 'paid' (success page) requires confirmation from the payment gateway
-     * itself: either the invoice is already paid in our DB, or the Ottu API
-     * status check for this session confirms the transaction is paid
-     * ($statusResult comes from getPaymentStatusWithRetries, never from the
-     * redirect). Redirect params alone can never produce 'paid'. If Ottu
+     * 'paid' (success page) requires this payment session to be paid: the
+     * matching payment row is completed, or the Ottu API status check for
+     * this session confirms it ($statusResult comes from
+     * getPaymentStatusWithRetries, never from the redirect). An already-paid
+     * invoice is treated as success only when no extra edit-order payment is
+     * still due. Redirect params alone can never produce 'paid'. If Ottu
      * confirms paid but local processing has not applied it yet, the customer
      * still sees success — the webhook/admin sync applies it — and the
-     * failure is logged by the caller. If Ottu does not confirm paid, the
-     * outcome is 'pending' (confirmation may still arrive via webhook) or
-     * 'failed'.
+     * failure is logged by the caller. Ottu "attempted" means the last try
+     * failed and the customer may retry, so that outcome is 'failed'.
      *
-     * @param  array{is_success?: bool, is_failed?: bool, requested_order_id?: string|null}|null  $statusResult
+     * @param  array{is_success?: bool, is_failed?: bool, is_attempted?: bool, requested_order_id?: string|null}|null  $statusResult
      * @param  array{processed?: bool, payment_status?: string}|null  $processResult
      */
     protected function resolvePaymentOutcomeState(
@@ -699,94 +708,62 @@ class PaymentController extends BaseApiController
             $order->load('invoice');
         }
 
-        // Database state is the strongest signal.
-        if ($order?->invoice?->status === 'paid') {
-            return 'paid';
-        }
-
-        // Payment-gateway check: Ottu's API confirms this transaction is paid
-        // (and does not also report it failed). This is the customer's money
-        // outcome, so show the success page even if local processing is still
-        // catching up (webhook/admin sync will settle the invoice; any
-        // processing failure was already logged in success()). When the API
-        // names its order, it must be this order (allowing the -P… suffix
-        // Ottu links carry) — a paid session for another order must not show
-        // success for this one.
-        $gatewayPaid = $statusResult !== null
-            && ($statusResult['is_success'] ?? false)
-            && !($statusResult['is_failed'] ?? false);
-        if ($gatewayPaid) {
-            $gatewayOrderNo = $statusResult['requested_order_id'] ?? null;
-            if (!$gatewayOrderNo || !$order || $this->isSameOrderNumber((string) $gatewayOrderNo, $order->order_number)) {
-                return 'paid';
-            }
-        }
-
-        // When an (unpaid) invoice exists, a completed payment row / process
-        // result is not enough: the invoice is only settled once its amount
-        // due is covered, so fall through to 'pending' below.
-        $hasUnpaidInvoice = $order !== null && $order->invoice !== null;
-
         $sessionId = trim((string) ($request->query('session_id') ?? $request->input('session_id') ?? ''));
+        $referenceNumber = $request->query('reference_number') ?? $request->input('reference_number');
+        $sessionPayment = $sessionId !== ''
+            ? $this->ottuPaymentProcessor->findOttuPayment(
+                $sessionId,
+                is_string($referenceNumber) ? $referenceNumber : null
+            )
+            : null;
 
-        if (!$hasUnpaidInvoice) {
-            if ($sessionId !== '') {
-                $referenceNumber = $request->query('reference_number') ?? $request->input('reference_number');
-                $payment = $this->ottuPaymentProcessor->findOttuPayment(
-                    $sessionId,
-                    is_string($referenceNumber) ? $referenceNumber : null
-                );
-                if ($payment && $payment->status === Payment::STATUS_COMPLETED) {
-                    return 'paid';
-                }
+        $editPaymentStillDue = $this->orderHasUnpaidEditPayment($order, $sessionPayment);
+        $sessionPaymentCompleted = $sessionPayment !== null
+            && $sessionPayment->status === Payment::STATUS_COMPLETED;
+
+        $gatewayOrderNo = $statusResult['requested_order_id'] ?? null;
+        $gatewayOrderMatches = !$gatewayOrderNo
+            || !$order
+            || $this->isSameOrderNumber((string) $gatewayOrderNo, $order->order_number);
+
+        return $this->paymentCallbackOutcomeResolver->resolve(
+            $order?->invoice?->status === 'paid',
+            $editPaymentStillDue,
+            $sessionPaymentCompleted,
+            $order !== null && $order->invoice !== null,
+            $statusResult,
+            $processResult,
+            $sessionId,
+            $this->callbackQueryString($request, 'result'),
+            $this->callbackQueryString($request, 'state'),
+            $gatewayOrderMatches
+        );
+    }
+
+    /**
+     * True when this return is for an edit-order link whose extra payment is
+     * still outstanding. The original invoice can already be paid in that case.
+     */
+    protected function orderHasUnpaidEditPayment(?Order $order, ?Payment $sessionPayment): bool
+    {
+        if ($sessionPayment && (int) $sessionPayment->order_pending_edit_id > 0) {
+            if ($sessionPayment->status === Payment::STATUS_COMPLETED) {
+                return false;
             }
 
-            // processResult indicates we successfully applied the payment
-            // (subscription/service/checkout flows resolved without an order).
-            if (($processResult['processed'] ?? false)
-                && ($processResult['payment_status'] ?? null) === Payment::STATUS_COMPLETED) {
-                return 'paid';
+            $edit = OrderPendingEdit::query()->find($sessionPayment->order_pending_edit_id);
+            if ($edit && $edit->isPending()) {
+                return true;
             }
         }
 
-        // Gateway did not confirm paid for this order/session. A recorded
-        // completed payment that does not cover the invoice, an ambiguous
-        // gateway status (success and failed reported together), or an
-        // inconclusive verification (API lagging behind the redirect) is
-        // 'pending' — the webhook or an admin sync-payment may still apply
-        // it. Telling the customer to pay again here risks a double charge.
-        if (($processResult['payment_status'] ?? null) === Payment::STATUS_COMPLETED) {
-            return 'pending';
+        if (!$order) {
+            return false;
         }
 
-        if ($statusResult !== null && ($statusResult['is_success'] ?? false)) {
-            return 'pending';
-        }
+        $awaiting = $this->orderPendingEditService->findAwaitingPayment((int) $order->id);
 
-        if ($statusResult !== null && ($statusResult['is_failed'] ?? false)) {
-            return 'failed';
-        }
-
-        // Verification was inconclusive (no/pending gateway status, API error,
-        // missing session). Redirect params may only downgrade to 'failed' or
-        // keep 'pending' — they can never upgrade to 'paid'.
-        $result = strtolower(trim((string) ($request->query('result') ?? $request->input('result') ?? '')));
-        $state = strtolower(trim((string) ($request->query('state') ?? $request->input('state') ?? '')));
-
-        $successValues = ['success', 'paid', 'captured', 'completed', 'approved'];
-        $failedValues = ['failed', 'canceled', 'cancelled', 'error', 'declined', 'voided', 'expired'];
-
-        if (in_array($result, $failedValues, true) || in_array($state, $failedValues, true)) {
-            return 'failed';
-        }
-
-        if (in_array($result, $successValues, true) || in_array($state, $successValues, true)) {
-            return 'pending';
-        }
-
-        // With a session the gateway may still confirm via webhook; without
-        // any signal there is nothing to confirm against.
-        return $sessionId !== '' ? 'pending' : 'failed';
+        return $awaiting !== null && $awaiting->isPending();
     }
 
     /**
@@ -796,9 +773,21 @@ class PaymentController extends BaseApiController
      */
     protected function isSameOrderNumber(string $gatewayOrderNo, string $orderNumber): bool
     {
-        $normalize = static fn (string $number): string => preg_replace('/-P[A-Za-z0-9]+$/', '', trim($number)) ?? trim($number);
+        return $this->stripOttuOrderNoSuffix($gatewayOrderNo) === $this->stripOttuOrderNoSuffix($orderNumber);
+    }
 
-        return $normalize($gatewayOrderNo) === $normalize($orderNumber);
+    protected function stripOttuOrderNoSuffix(string $orderNumber): string
+    {
+        $trimmed = trim($orderNumber);
+
+        return preg_replace('/-P[A-Za-z0-9]+$/', '', $trimmed) ?? $trimmed;
+    }
+
+    protected function callbackQueryString(Request $request, string $key): ?string
+    {
+        $value = $request->query($key) ?? $request->input($key);
+
+        return is_string($value) ? $value : null;
     }
 
     /**
@@ -816,6 +805,9 @@ class PaymentController extends BaseApiController
         }
 
         $invoiceStatus = $order?->invoice?->status ?? 'pending';
+        if ($outcome !== 'paid' && $this->orderHasUnpaidEditPayment($order, null)) {
+            $invoiceStatus = 'pending';
+        }
 
         if (!$request->expectsJson()) {
             return match ($outcome) {
@@ -947,6 +939,14 @@ class PaymentController extends BaseApiController
             $order = $this->orderRepository->findByOrderNumber($orderNumber);
             if ($order) {
                 return $order;
+            }
+
+            $baseOrderNumber = $this->stripOttuOrderNoSuffix((string) $orderNumber);
+            if ($baseOrderNumber !== $orderNumber) {
+                $order = $this->orderRepository->findByOrderNumber($baseOrderNumber);
+                if ($order) {
+                    return $order;
+                }
             }
 
             $checkout = OrderCheckout::query()
