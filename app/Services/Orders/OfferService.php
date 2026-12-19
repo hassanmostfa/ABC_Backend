@@ -34,7 +34,7 @@ class OfferService
      * @return Offer|null
      * @throws \Exception
      */
-    public function validateOffer(?int $offerId, ?int $customerId = null): ?Offer
+    public function validateOffer(?int $offerId, ?int $customerId = null, ?string $source = null): ?Offer
     {
         if (!$offerId) {
             return null;
@@ -47,6 +47,12 @@ class OfferService
             DB::rollBack();
             throw new \Exception('This offer is for charities only.');
         }
+
+        if (($offer->isDashboardOnly() || $offer->isCustomerSpecific()) && in_array($source, ['app', 'web'], true)) {
+            throw new \Exception('This offer is not available.');
+        }
+
+        $this->assertOfferAvailableForCustomer($offer, $customerId !== null ? (int) $customerId : null);
 
         $this->validateOfferConditionVariants($offer);
 
@@ -66,7 +72,29 @@ class OfferService
             return null;
         }
 
-        return Offer::find($offerId);
+        $offer = Offer::find($offerId);
+
+        if ($offer) {
+            $this->assertOfferAvailableForCustomer($offer, $customerId !== null ? (int) $customerId : null);
+        }
+
+        return $offer;
+    }
+
+    /**
+     * Customer-specific offers may only be applied for an assigned customer.
+     *
+     * @throws \Exception
+     */
+    protected function assertOfferAvailableForCustomer(Offer $offer, ?int $customerId): void
+    {
+        if (!$offer->isCustomerSpecific()) {
+            return;
+        }
+
+        if (!$offer->isAssignedToCustomer($customerId)) {
+            throw new \Exception('This offer is not available for this customer.');
+        }
     }
 
     /**

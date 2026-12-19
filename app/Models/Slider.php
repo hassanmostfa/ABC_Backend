@@ -19,6 +19,8 @@ class Slider extends Model
     protected $fillable = [
         'image',
         'is_published',
+        'target_type',
+        'target_value',
     ];
 
     /**
@@ -28,5 +30,6 @@ class Slider extends Model
      */
     protected $casts = [
         'is_published' => 'boolean',
+        'target_value' => 'json',
     ];
 }

@@ -26,7 +26,8 @@ class OfferRepository implements OfferRepositoryInterface
             'conditions.productVariant',
             'rewards.product',
             'rewards.productVariant',
-            'charity'
+            'charity',
+            'customers'
         ]);
 
         // Filter by active offers only (for mobile API)
@@ -42,6 +43,21 @@ class OfferRepository implements OfferRepositoryInterface
         // Filter by subscription offers (for admin API)
         if (isset($filters['is_subscription']) && is_bool($filters['is_subscription'])) {
             $query->where('is_subscription', $filters['is_subscription']);
+        }
+
+        // Exclude dashboard-only offers (for mobile and website APIs)
+        if (isset($filters['exclude_dashboard_only']) && $filters['exclude_dashboard_only'] === true) {
+            $query->visibleOnStorefront();
+        }
+
+        // Filter by dashboard-only offers (for admin API)
+        if (isset($filters['is_dashboard_only']) && is_bool($filters['is_dashboard_only'])) {
+            $query->where('is_dashboard_only', $filters['is_dashboard_only']);
+        }
+
+        // Exclude customer-specific offers (for admin API)
+        if (isset($filters['exclude_customer_offers']) && $filters['exclude_customer_offers'] === true) {
+            $query->whereDoesntHave('customers');
         }
 
         // Search functionality
@@ -110,7 +126,8 @@ class OfferRepository implements OfferRepositoryInterface
             'conditions.productVariant',
             'rewards.product',
             'rewards.productVariant',
-            'charity'
+            'charity',
+            'customers'
         ])->get();
     }
 
@@ -124,7 +141,8 @@ class OfferRepository implements OfferRepositoryInterface
             'conditions.productVariant',
             'rewards.product',
             'rewards.productVariant',
-            'charity'
+            'charity',
+            'customers'
         ])->find($id);
     }
 
@@ -153,7 +171,8 @@ class OfferRepository implements OfferRepositoryInterface
             'conditions.productVariant',
             'rewards.product',
             'rewards.productVariant',
-            'charity'
+            'charity',
+            'customers'
         ]);
     }
 
@@ -175,14 +194,15 @@ class OfferRepository implements OfferRepositoryInterface
      * Get offers related to a product variant (where variant appears in conditions only).
      * Matches only the specific variant ID.
      */
-    public function getByProductVariantId(int $productVariantId, bool $activeOnly = true, bool $excludeSubscription = true): Collection
+    public function getByProductVariantId(int $productVariantId, bool $activeOnly = true, bool $excludeSubscription = true, bool $excludeDashboardOnly = true): Collection
     {
         $query = $this->model->with([
             'conditions.product',
             'conditions.productVariant',
             'rewards.product',
             'rewards.productVariant',
-            'charity'
+            'charity',
+            'customers'
         ])->whereHas('conditions', function ($subQuery) use ($productVariantId) {
             $subQuery->where('product_variant_id', $productVariantId);
         });
@@ -195,9 +215,36 @@ class OfferRepository implements OfferRepositoryInterface
             $query->where('is_subscription', false);
         }
 
+        if ($excludeDashboardOnly) {
+            $query->visibleOnStorefront();
+        }
+
         return $query->get()
             ->sortBy(fn (Offer $offer) => $offer->priceAfterDiscount())
             ->values();
+    }
+
+    /**
+     * Get offers assigned to a specific customer.
+     */
+    public function getByCustomerId(int $customerId, bool $activeOnly = false): Collection
+    {
+        $query = $this->model->with([
+            'conditions.product',
+            'conditions.productVariant',
+            'rewards.product',
+            'rewards.productVariant',
+            'charity',
+            'customers',
+        ])->whereHas('customers', function ($customerQuery) use ($customerId) {
+            $customerQuery->where('customers.id', $customerId);
+        });
+
+        if ($activeOnly) {
+            $query->active();
+        }
+
+        return $query->orderBy('created_at', 'desc')->get();
     }
 
     /**

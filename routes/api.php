@@ -207,6 +207,7 @@ Route::middleware(['auth:sanctum', 'special-order.portal'])->prefix('admin')->gr
       Route::controller(OfferController::class)->prefix('offers')->group(function () {
          Route::get('/', 'index')->middleware('admin.permission:offers,view');
          Route::get('/subscriptions', 'subscriptions')->middleware('admin.permission:offers,view');
+         Route::get('/by-phone', 'byPhone')->middleware('admin.permission:offers,view');
          Route::post('/', 'store')->middleware('admin.permission:offers,add');
          Route::get('/{id}', 'show')->middleware('admin.permission:offers,view');
          Route::post('/{id}', 'update')->middleware('admin.permission:offers,edit');

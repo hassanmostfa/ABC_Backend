@@ -121,8 +121,10 @@ class AppContentController extends BaseApiController
             $perPage = $request->input('per_page', 15);
             $filters = $request->offerFilters(activeOnly: true);
 
-            // Exclude subscription offers for website
+            // Exclude subscription and dashboard-only offers for website
             $filters['exclude_subscription'] = true;
+            $filters['exclude_dashboard_only'] = true;
+            unset($filters['is_dashboard_only']);
 
             $offers = $this->offerRepository->getAllPaginated($filters, $perPage);
             $transformedOffers = OfferListResource::collection($offers->items());
@@ -160,7 +162,7 @@ class AppContentController extends BaseApiController
         try {
             $offer = $this->offerRepository->findById($id);
 
-            if (!$offer || $offer->is_subscription) {
+            if (!$offer || $offer->is_subscription || $offer->isDashboardOnly() || $offer->isCustomerSpecific()) {
                 return $this->notFoundResponse('Offer not found');
             }
 

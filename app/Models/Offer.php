@@ -27,6 +27,7 @@ class Offer extends Model
         'offer_end_date',
         'is_active',
         'is_subscription',
+        'is_dashboard_only',
         'image',
         'type',
         'points',
@@ -44,6 +45,7 @@ class Offer extends Model
         'offer_end_date' => 'datetime',
         'is_active' => 'boolean',
         'is_subscription' => 'boolean',
+        'is_dashboard_only' => 'boolean',
         'points' => 'integer',
     ];
 
@@ -88,6 +90,14 @@ class Offer extends Model
     }
 
     /**
+     * Customers this offer is assigned to. Empty means a normal offer.
+     */
+    public function customers()
+    {
+        return $this->belongsToMany(Customer::class, 'customer_offer')->withTimestamps();
+    }
+
+    /**
      * Check if the offer is currently active based on dates and status
      */
     public function isActive(): bool
@@ -123,6 +133,59 @@ class Offer extends Model
         return $query->where('is_active', true)
                     ->where('offer_start_date', '<=', $now)
                     ->where('offer_end_date', '>=', $now);
+    }
+
+    /**
+     * Offers that may appear on mobile and website.
+     */
+    public function scopeVisibleOnStorefront($query)
+    {
+        return $query->where('is_dashboard_only', false)
+            ->whereDoesntHave('customers');
+    }
+
+    /**
+     * Offers assigned to one or more specific customers.
+     */
+    public function scopeCustomerSpecific($query)
+    {
+        return $query->whereHas('customers');
+    }
+
+    /**
+     * Whether this offer is limited to the dashboard.
+     */
+    public function isDashboardOnly(): bool
+    {
+        return (bool) $this->is_dashboard_only || $this->isCustomerSpecific();
+    }
+
+    /**
+     * Whether this offer is assigned to specific customers.
+     */
+    public function isCustomerSpecific(): bool
+    {
+        if ($this->relationLoaded('customers')) {
+            return $this->customers->isNotEmpty();
+        }
+
+        return $this->customers()->exists();
+    }
+
+    /**
+     * Whether this customer-specific offer is assigned to the given customer.
+     */
+    public function isAssignedToCustomer(?int $customerId): bool
+    {
+        if (!$customerId) {
+            return false;
+        }
+
+        if ($this->relationLoaded('customers')) {
+            return $this->customers->contains('id', $customerId);
+        }
+
+        return $this->customers()->where('customers.id', $customerId)->exists();
     }
 
     /**
