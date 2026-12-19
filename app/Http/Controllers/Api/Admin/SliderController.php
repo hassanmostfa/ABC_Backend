@@ -76,7 +76,7 @@ class SliderController extends BaseApiController
      */
     public function store(SliderRequest $request): JsonResponse
     {
-        $validatedData = $request->validated();
+        $validatedData = $request->sliderAttributes();
         
         // Handle image upload
         if ($request->hasFile('image')) {
@@ -115,7 +115,7 @@ class SliderController extends BaseApiController
      */
     public function update(SliderRequest $request, int $id): JsonResponse
     {
-        $validatedData = $request->validated();
+        $validatedData = $request->sliderAttributes();
         
         // Get the existing slider to check for old image
         $existingSlider = $this->sliderRepository->findById($id);

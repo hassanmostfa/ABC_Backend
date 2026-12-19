@@ -64,7 +64,7 @@ class SubscriptionController extends BaseApiController
             ])
                 ->active()
                 ->whereHas('offer', function ($offerQuery) {
-                    $offerQuery->active();
+                    $offerQuery->active()->visibleOnStorefront();
                 });
 
             // Filter by period
@@ -218,6 +218,10 @@ class SubscriptionController extends BaseApiController
                 'offer.rewards.productVariant',
                 'offer.charity',
             ])->active()->findOrFail($id);
+
+            if (!$subscription->offer || $subscription->offer->isDashboardOnly() || $subscription->offer->isCustomerSpecific()) {
+                return $this->notFoundResponse('Subscription not found');
+            }
 
             return $this->successResponse(
                 (new SubscriptionResource($subscription))->withFullOffer(),

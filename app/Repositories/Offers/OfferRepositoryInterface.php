@@ -41,5 +41,10 @@ interface OfferRepositoryInterface
     /**
      * Get offers related to a product variant (where variant appears in conditions only)
      */
-    public function getByProductVariantId(int $productVariantId, bool $activeOnly = true, bool $excludeSubscription = true): Collection;
+    public function getByProductVariantId(int $productVariantId, bool $activeOnly = true, bool $excludeSubscription = true, bool $excludeDashboardOnly = true): Collection;
+
+    /**
+     * Get offers assigned to a specific customer.
+     */
+    public function getByCustomerId(int $customerId, bool $activeOnly = false): Collection;
 }

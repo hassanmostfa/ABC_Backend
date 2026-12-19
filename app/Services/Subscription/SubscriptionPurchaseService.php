@@ -61,6 +61,10 @@ class SubscriptionPurchaseService
             'offer.rewards.productVariant'
         ])->findOrFail($data['subscription_id']);
 
+        if (!$subscription->offer || $subscription->offer->isDashboardOnly() || $subscription->offer->isCustomerSpecific()) {
+            throw new \Exception('Subscription not found.', 404);
+        }
+
         $startDate = Carbon::parse($data['start_date'] ?? now());
         $periodMonths = (int) $subscription->period;
         $deliveryPeriodMonths = $subscription->getDeliveryPeriodInMonths();
