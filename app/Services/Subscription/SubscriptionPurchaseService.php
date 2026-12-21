@@ -54,6 +54,15 @@ class SubscriptionPurchaseService
             throw new \Exception('Payment source (src) is required for online payment.', 400);
         }
 
+        $source = match ($data['source'] ?? 'app') {
+            'web' => 'web',
+            'call_center' => 'call_center',
+            default => 'app',
+        };
+        $actingAdminId = isset($data['acting_admin_id']) && is_numeric($data['acting_admin_id'])
+            ? (int) $data['acting_admin_id']
+            : null;
+
         $subscription = Subscription::with([
             'offer.conditions.product',
             'offer.conditions.productVariant',
@@ -61,8 +70,16 @@ class SubscriptionPurchaseService
             'offer.rewards.productVariant'
         ])->findOrFail($data['subscription_id']);
 
-        if (!$subscription->offer || $subscription->offer->isDashboardOnly() || $subscription->offer->isCustomerSpecific()) {
+        if (!$subscription->offer) {
             throw new \Exception('Subscription not found.', 404);
+        }
+
+        if (in_array($source, ['app', 'web'], true) && ($subscription->offer->isDashboardOnly() || $subscription->offer->isCustomerSpecific())) {
+            throw new \Exception('Subscription not found.', 404);
+        }
+
+        if ($subscription->offer->isCustomerSpecific() && !$subscription->offer->isAssignedToCustomer($customer->id)) {
+            throw new \Exception('This subscription offer is not available for this customer.', 403);
         }
 
         $startDate = Carbon::parse($data['start_date'] ?? now());
@@ -90,7 +107,6 @@ class SubscriptionPurchaseService
         
         $invoiceAmounts = $this->invoiceService->calculateAmounts($subtotal, 0, 0, 0, 'delivery');
         $amountDue = $invoiceAmounts['amountDue'];
-        $source = ($data['source'] ?? 'app') === 'web' ? 'web' : 'app';
 
         $checkoutAttributes = [
             'customer_id' => $customer->id,
@@ -118,6 +134,7 @@ class SubscriptionPurchaseService
                 'monthly_delivery_template' => $monthlyDeliveryTemplate,
                 'delivery_schedule' => $deliverySchedule,
                 'source' => $source,
+                'acting_admin_id' => $actingAdminId,
             ],
             'payment_gateway_src' => $paymentGatewaySrc,
             'source' => $source,
@@ -156,6 +173,14 @@ class SubscriptionPurchaseService
 
             $this->walletService->deductBalance($customer->id, $amountDue);
 
+            $draft = $checkoutAttributes['payload'] ?? [];
+            $actingAdminId = isset($draft['acting_admin_id']) && is_numeric($draft['acting_admin_id'])
+                ? (int) $draft['acting_admin_id']
+                : null;
+            $creator = $actingAdminId
+                ? PaymentCreatorResolver::forAdmin($actingAdminId)
+                : PaymentCreatorResolver::forCustomer($customer->id);
+
             $payment = Payment::create(array_merge([
                 'invoice_id' => null,
                 'subscription_checkout_id' => $checkout->id,
@@ -172,7 +197,7 @@ class SubscriptionPurchaseService
                 'method' => 'wallet',
                 'status' => Payment::STATUS_COMPLETED,
                 'paid_at' => now('Asia/Kuwait'),
-            ], PaymentCreatorResolver::forCustomer($customer->id)));
+            ], $creator));
 
             $result = $this->fulfillPaidCheckout($checkout, $payment, []);
             if (empty($result['processed']) || empty($result['customer_subscription'])) {
@@ -350,7 +375,11 @@ class SubscriptionPurchaseService
             'status' => 'active',
             'total_amount' => $subtotal,
             'total_orders' => (int) ($draft['total_orders'] ?? 0),
-            'source' => $locked->source ?: (($draft['source'] ?? 'app') === 'web' ? 'web' : 'app'),
+            'source' => $locked->source ?: match ($draft['source'] ?? 'app') {
+                'web' => 'web',
+                'call_center' => 'call_center',
+                default => 'app',
+            },
             'metadata' => [
                 'offer_id' => $draft['offer_id'] ?? $subscription->offer_id,
                 'period' => $draft['period'] ?? $subscription->period,
