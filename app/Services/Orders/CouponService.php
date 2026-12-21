@@ -453,4 +453,53 @@ class CouponService
 
         return min($discount, $orderAmount);
     }
+
+    /**
+     * Backend-calculated final discount for the coupon apply endpoint, so
+     * the frontend does not need to compute it (including the coupon's
+     * maximum_discount_amount cap when one is set).
+     *
+     * The discount base is $orderAmount (total after offer discounts),
+     * except for product_variant coupons where only eligible items count:
+     * there the caller must provide $eligibleOrderAmount (net amount of the
+     * eligible cart lines). When the needed base is missing or not positive,
+     * the calculated values are null (coupon is still validated/applied).
+     *
+     * `final_amount` is discount_base_amount - final_discount, i.e. before
+     * points discount, tax, and delivery fee (apply does not know those).
+     *
+     * @return array{discount_base_amount: ?float, final_discount: ?float, final_amount: ?float, is_maximum_discount_applied: bool}
+     */
+    public function calculateFinalDiscount(Coupon $coupon, ?float $orderAmount, ?float $eligibleOrderAmount = null): array
+    {
+        $base = $coupon->type === Coupon::TYPE_PRODUCT_VARIANT ? $eligibleOrderAmount : $orderAmount;
+
+        if ($base === null || $base <= 0) {
+            return [
+                'discount_base_amount' => null,
+                'final_discount' => null,
+                'final_amount' => null,
+                'is_maximum_discount_applied' => false,
+            ];
+        }
+
+        $base = round((float) $base, 3);
+
+        $uncappedDiscount = $coupon->discount_type === 'percentage'
+            ? ($base * (float) $coupon->discount_value) / 100
+            : (float) $coupon->discount_value;
+
+        $maximumDiscount = $coupon->maximum_discount_amount !== null
+            ? (float) $coupon->maximum_discount_amount
+            : null;
+
+        $finalDiscount = round(min($this->calculateDiscount($coupon, $base), $base), 3);
+
+        return [
+            'discount_base_amount' => $base,
+            'final_discount' => $finalDiscount,
+            'final_amount' => round(max(0, $base - $finalDiscount), 3),
+            'is_maximum_discount_applied' => $maximumDiscount !== null && $uncappedDiscount > $maximumDiscount,
+        ];
+    }
 }
