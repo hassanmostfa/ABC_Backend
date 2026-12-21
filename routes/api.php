@@ -144,6 +144,7 @@ Route::middleware(['auth:sanctum', 'special-order.portal'])->prefix('admin')->gr
          Route::post('/', 'store')->middleware('admin.permission:customers,add');
          Route::get('/active', 'active')->middleware('admin.permission:customers,view');
          Route::get('/inactive', 'inactive')->middleware('admin.permission:customers,view');
+         Route::get('/{id}/referrals', 'referrals')->whereNumber('id')->middleware('admin.permission:customers,view');
          Route::get('/{id}', 'show')->middleware('admin.permission:customers,view');
          Route::put('/{id}', 'update')->middleware('admin.permission:customers,edit');
          Route::delete('/{id}', 'destroy')->middleware('admin.permission:customers,delete');
@@ -228,6 +229,7 @@ Route::middleware(['auth:sanctum', 'special-order.portal'])->prefix('admin')->gr
             // Customer Subscriptions Management (purchased subscriptions)
       Route::controller(SubscriptionController::class)->prefix('customer-subscriptions')->group(function () {
          Route::get('/', 'customerSubscriptionsIndex')->middleware('admin.permission:subscriptions,view');
+         Route::post('/', 'storeCustomerSubscription')->middleware(['admin.permission:subscriptions,add', 'customer.account.completed']);
          Route::get('/{id}', 'customerSubscriptionShow')->middleware('admin.permission:subscriptions,view');
          Route::patch('/{id}/cancel', 'cancelCustomerSubscription')->middleware('admin.permission:subscriptions,edit');
       });
@@ -419,6 +421,7 @@ Route::middleware(['auth:sanctum', 'special-order.portal'])->prefix('admin')->gr
       Route::controller(ContactUsController::class)->prefix('contact-us')->group(function () {
          Route::get('/', 'index')->middleware('admin.permission:contact_us,view');
          Route::get('/{id}', 'show')->middleware('admin.permission:contact_us,view');
+         Route::post('/{id}/reply', 'reply')->whereNumber('id')->middleware('admin.permission:contact_us,edit');
          Route::patch('/{id}/mark-read', 'markAsRead')->middleware('admin.permission:contact_us,edit');
          Route::delete('/{id}', 'destroy')->middleware('admin.permission:contact_us,delete');
       });
