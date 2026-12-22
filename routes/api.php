@@ -79,7 +79,7 @@ use App\Http\Controllers\Api\WarehouseStockController;
 | be assigned to the "api" middleware group. Make something great!
 |
 */
-
+// New Commit 
 
    // Admin Authentication Routes (Public)
 Route::prefix('admin')->group(function () {
