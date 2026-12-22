@@ -504,14 +504,19 @@ Route::controller(CareerController::class)->prefix('careers')->group(function ()
 
 // Protected ERP endpoint: send order payload and return ERP response.
 // Requires octopus.token middleware (Authorization: Bearer abc_... or X-Access-Token header)
-Route::post('/erp/orders/send', [PublicErpOrderController::class, 'sendOrder']);
-Route::get('/erp/orders/status', [PublicErpOrderController::class, 'getOrderStatus']);
+Route::middleware('octopus.token')->group(function () {
+    Route::post('/erp/orders/send', [PublicErpOrderController::class, 'sendOrder']);
+    Route::get('/erp/orders/status', [PublicErpOrderController::class, 'getOrderStatus']);
+});
 
 // Protected Warehouse Stock endpoints: require admin authentication with product view permission.
-Route::controller(WarehouseStockController::class)->prefix('warehouse')->group(function () {
-    Route::get('/stock', 'getStock');
-    Route::get('/test-connection', 'testConnection');
-});
+Route::middleware(['auth:sanctum', 'special-order.portal', 'admin.permission:products,view'])
+    ->controller(WarehouseStockController::class)
+    ->prefix('warehouse')
+    ->group(function () {
+        Route::get('/stock', 'getStock');
+        Route::get('/test-connection', 'testConnection');
+    });
 
 // Web Product Routes (Public)
 Route::controller(WebProductController::class)->prefix('products')->group(function () {
