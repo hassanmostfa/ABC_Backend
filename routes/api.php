@@ -495,7 +495,6 @@ Route::controller(CareerController::class)->prefix('careers')->group(function ()
    Route::post('/', 'store');
 });
 
-// Protected ERP endpoint: send order payload and return ERP response.
 // Requires octopus.token middleware (Authorization: Bearer abc_... or X-Access-Token header)
 Route::middleware('octopus.token')->group(function () {
     Route::post('/erp/orders/send', [PublicErpOrderController::class, 'sendOrder']);
