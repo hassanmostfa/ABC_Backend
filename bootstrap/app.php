@@ -23,6 +23,17 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Only the Website/Dashboard servers may assert the real client IP via
+        // X-Forwarded-For. Without this, Laravel sees the proxy IP for every
+        // visitor, so all web users share one throttle bucket (e.g. login burns
+        // the limit for everyone). Empty = trust nobody (safe default until the
+        // IPs are set in .env). Never use '*' — that lets direct callers spoof IPs.
+        $trustedProxies = array_values(array_filter(array_map(
+            static fn ($ip) => is_string($ip) ? trim($ip) : '',
+            [env('WEBSITE_SERVER_IP'), env('DASHBOARD_SERVER_IP')]
+        )));
+        $middleware->trustProxies(at: $trustedProxies);
+
         $middleware->alias([
             'admin.permission' => CheckAdminPermission::class,
             'special-order.portal' => RestrictSpecialOrderPortalToken::class,

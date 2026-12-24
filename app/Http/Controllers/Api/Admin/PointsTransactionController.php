@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Http\Controllers\Api\BaseApiController;
 use App\Http\Resources\Admin\PointsTransactionResource;
 use App\Models\PointsTransaction;
+use App\Support\KuwaitPhone;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 
@@ -45,15 +47,7 @@ class PointsTransactionController extends BaseApiController
         }
 
         if ($request->filled('search')) {
-            $search = $request->input('search');
-            $query->where(function ($q) use ($search) {
-                $q->where('description', 'like', "%{$search}%")
-                    ->orWhereHas('customer', function ($customerQuery) use ($search) {
-                        $customerQuery->where('name', 'like', "%{$search}%")
-                            ->orWhere('phone', 'like', "%{$search}%")
-                            ->orWhere('email', 'like', "%{$search}%");
-                    });
-            });
+            $this->applySearch($query, (string) $request->input('search'));
         }
 
         $perPage = $request->input('per_page', 15);
@@ -87,5 +81,55 @@ class PointsTransactionController extends BaseApiController
         }
 
         return response()->json($response);
+    }
+
+    /**
+     * Search by description, customer name, email, or phone
+     * (phone supports local / +965 formats).
+     */
+    protected function applySearch(Builder $query, string $search): void
+    {
+        $search = trim($search);
+        if ($search === '') {
+            return;
+        }
+
+        $phoneTerms = $this->phoneSearchTerms($search);
+
+        $query->where(function (Builder $q) use ($search, $phoneTerms) {
+            $q->where('description', 'LIKE', "%{$search}%")
+                ->orWhereHas('customer', function (Builder $customerQuery) use ($search, $phoneTerms) {
+                    $customerQuery->where(function (Builder $inner) use ($search, $phoneTerms) {
+                        $inner->where('name', 'LIKE', "%{$search}%")
+                            ->orWhere('email', 'LIKE', "%{$search}%");
+
+                        foreach ($phoneTerms as $term) {
+                            $inner->orWhere('phone', 'LIKE', '%' . $term . '%');
+                        }
+                    });
+                });
+        });
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function phoneSearchTerms(string $search): array
+    {
+        $terms = [trim($search)];
+        $digitsOnly = preg_replace('/\D+/', '', $search) ?? '';
+
+        if ($digitsOnly !== '') {
+            $terms[] = $digitsOnly;
+
+            $localDigits = KuwaitPhone::withoutCountryCode($digitsOnly);
+            if ($localDigits !== '') {
+                $terms[] = $localDigits;
+                $terms[] = '965' . $localDigits;
+                $terms[] = '+965' . $localDigits;
+            }
+        }
+
+        return array_values(array_unique(array_filter($terms)));
     }
 }
