@@ -34,6 +34,16 @@ class PointsTransactionService
             ];
         }
 
+        $minPointsToConvert = max(0, (int) Setting::getValue('min_points_to_convert', 10));
+        if ($points < $minPointsToConvert) {
+            return [
+                'success' => false,
+                'amount' => 0.00,
+                'points' => 0,
+                'message' => "Minimum points to convert is {$minPointsToConvert}.",
+            ];
+        }
+
         $customer = $this->customerRepository->findById($customerId);
         if (!$customer) {
             return [
