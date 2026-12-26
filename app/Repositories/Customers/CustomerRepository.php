@@ -21,7 +21,7 @@ class CustomerRepository implements CustomerRepositoryInterface
      */
     public function getAllPaginated(array $filters = [], int $perPage = 15): LengthAwarePaginator
     {
-        $query = $this->model->with($this->customerRelations());
+        $query = $this->withCompletedReferralsCount($this->model->with($this->customerRelations()));
 
         // Search functionality
         if (isset($filters['search']) && !empty($filters['search'])) {
@@ -90,6 +90,17 @@ class CustomerRepository implements CustomerRepositoryInterface
     }
 
     /**
+     * Eager-load the number of completed customers referred by each customer
+     * as `referrals_count` (same definition as Customer::getReferralCountAttribute()).
+     */
+    protected function withCompletedReferralsCount($query)
+    {
+        return $query->withCount([
+            'referrals as referrals_count' => fn ($referralsQuery) => $referralsQuery->where('is_completed', true),
+        ]);
+    }
+
+    /**
      * @return array<int, mixed>
      */
     protected function customerRelations(): array
@@ -142,7 +153,7 @@ class CustomerRepository implements CustomerRepositoryInterface
      */
     public function findById(int $id): ?Customer
     {
-        return $this->model->with($this->customerRelations())->find($id);
+        return $this->withCompletedReferralsCount($this->model->with($this->customerRelations()))->find($id);
     }
 
     /**

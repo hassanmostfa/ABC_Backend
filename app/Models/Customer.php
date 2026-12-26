@@ -129,6 +129,14 @@ class Customer extends Authenticatable
     }
 
     /**
+     * Offers assigned specifically to this customer.
+     */
+    public function offers()
+    {
+        return $this->belongsToMany(Offer::class, 'customer_offer')->withTimestamps();
+    }
+
+    /**
      * Get the notifications for the customer.
      */
     public function notifications()

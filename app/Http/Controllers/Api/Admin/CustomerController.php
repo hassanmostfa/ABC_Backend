@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Api\BaseApiController;
+use App\Http\Resources\Admin\CustomerReferralResource;
 use App\Http\Resources\Admin\CustomerResource;
 use App\Jobs\DispatchErpCustomerJob;
 use App\Models\Invoice;
@@ -11,6 +12,7 @@ use App\Models\Payment;
 use App\Repositories\Customers\CustomerRepositoryInterface;
 use App\Rules\CustomerName;
 use App\Services\ERP\ErpCustomerService;
+use App\Services\Referral\CustomerReferralDetailsService;
 use App\Support\KuwaitPhone;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -20,10 +22,14 @@ use App\Models\Customer;
 class CustomerController extends BaseApiController
 {
     protected $customerRepository;
+    protected $customerReferralDetailsService;
 
-    public function __construct(CustomerRepositoryInterface $customerRepository)
-    {
+    public function __construct(
+        CustomerRepositoryInterface $customerRepository,
+        CustomerReferralDetailsService $customerReferralDetailsService
+    ) {
         $this->customerRepository = $customerRepository;
+        $this->customerReferralDetailsService = $customerReferralDetailsService;
     }
 
     /**
@@ -182,6 +188,92 @@ class CustomerController extends BaseApiController
         }
 
         return $this->resourceResponse(new CustomerResource($customer), 'Customer retrieved successfully');
+    }
+
+    /**
+     * Detailed referral data for one customer: totals for all customers they
+     * referred, plus per-referral order/payment/subscription breakdowns.
+     *
+     * Query params: per_page (1-100, default 15), is_completed (optional
+     * filter for the referrals list only; the summary always covers all referrals).
+     */
+    public function referrals(Request $request, int $id): JsonResponse
+    {
+        // Accept "true"/"false" query values in addition to 1/0.
+        if ($request->has('is_completed') && is_string($request->input('is_completed'))) {
+            $isCompletedValue = strtolower(trim($request->input('is_completed')));
+            if (in_array($isCompletedValue, ['true', '1'], true)) {
+                $request->merge(['is_completed' => true]);
+            } elseif (in_array($isCompletedValue, ['false', '0'], true)) {
+                $request->merge(['is_completed' => false]);
+            }
+        }
+
+        $request->validate([
+            'per_page' => 'nullable|integer|min:1|max:100',
+            'is_completed' => 'nullable|boolean',
+        ]);
+
+        try {
+            $customer = Customer::query()->with('wallet')->find($id);
+
+            if (!$customer) {
+                return $this->notFoundResponse('Customer not found');
+            }
+
+            $isCompletedFilter = $request->has('is_completed')
+                ? $request->boolean('is_completed')
+                : null;
+
+            $result = $this->customerReferralDetailsService->details(
+                $customer,
+                $isCompletedFilter,
+                (int) $request->input('per_page', 15)
+            );
+
+            $referrals = $result['referrals'];
+            $summary = $result['summary'];
+
+            $data = [
+                'referrer' => [
+                    'id' => $customer->id,
+                    'name' => $customer->name,
+                    'phone' => $customer->phone,
+                    'email' => $customer->email,
+                    'customer_code' => $customer->customer_code,
+                    'points' => (int) ($customer->points ?? 0),
+                    'referral_code' => $customer->referral_code,
+                    'referral_count' => (int) $summary['completed_referrals'],
+                    'wallet_balance' => (float) ($customer->wallet->balance ?? 0),
+                    'is_active' => (bool) $customer->is_active,
+                    'is_completed' => (bool) $customer->is_completed,
+                    'is_credit' => (bool) $customer->is_credit,
+                    'current_language' => $customer->current_language ?? 'en',
+                    'device_platform' => $customer->device_platform,
+                    'app_version' => $customer->app_version,
+                    'created_at' => \format_datetime_app_tz($customer->created_at),
+                    'updated_at' => \format_datetime_app_tz($customer->updated_at),
+                ],
+                'summary' => $summary,
+                'referrals' => CustomerReferralResource::collection($referrals->items()),
+                'pagination' => [
+                    'current_page' => $referrals->currentPage(),
+                    'last_page' => $referrals->lastPage(),
+                    'per_page' => $referrals->perPage(),
+                    'total' => $referrals->total(),
+                    'from' => $referrals->firstItem(),
+                    'to' => $referrals->lastItem(),
+                ],
+            ];
+
+            if ($isCompletedFilter !== null) {
+                $data['filters'] = ['is_completed' => $isCompletedFilter];
+            }
+
+            return $this->successResponse($data, 'Customer referral details retrieved successfully');
+        } catch (\Exception $e) {
+            return $this->serverErrorResponse('Failed to retrieve customer referral details: ' . $e->getMessage());
+        }
     }
 
     /**

@@ -33,6 +33,8 @@ class OfferListFilterRequest extends FormRequest
             'stock_status' => 'nullable|in:in_stock,out_of_stock',
             'search' => 'nullable|string|max:1000',
             'is_subscription' => 'nullable|boolean',
+            'is_dashboard_only' => 'nullable|boolean',
+            'exclude_customer_offers' => 'nullable|boolean',
             'active_only' => 'nullable|boolean',
         ];
     }
@@ -50,6 +52,8 @@ class OfferListFilterRequest extends FormRequest
             'stock_status' => $this->input('stock_status'),
             'search' => $this->input('search'),
             'is_subscription' => $this->input('is_subscription') !== null ? $this->boolean('is_subscription') : null,
+            'is_dashboard_only' => $this->input('is_dashboard_only') !== null ? $this->boolean('is_dashboard_only') : null,
+            'exclude_customer_offers' => $this->input('exclude_customer_offers') !== null ? $this->boolean('exclude_customer_offers') : null,
         ];
 
         if ($activeOnly || $this->boolean('active_only')) {
@@ -57,7 +61,7 @@ class OfferListFilterRequest extends FormRequest
         }
 
         return array_filter($filters, function ($value, $key) {
-            if ($key === 'active_only' || $key === 'is_subscription') {
+            if ($key === 'active_only' || $key === 'is_subscription' || $key === 'is_dashboard_only' || $key === 'exclude_customer_offers') {
                 return $value !== null;
             }
 

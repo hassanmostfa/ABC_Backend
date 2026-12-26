@@ -3,15 +3,20 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Api\BaseApiController;
+use App\Models\Admin;
+use App\Models\Customer;
 use App\Models\Subscription;
 use App\Models\CustomerSubscription;
 use App\Models\SubscriptionOrder;
+use App\Http\Requests\Admin\StoreCustomerSubscriptionRequest;
 use App\Http\Requests\Admin\SubscriptionRequest;
+use App\Http\Resources\Admin\SubscriptionCheckoutResource;
 use App\Http\Resources\Admin\SubscriptionResource;
 use App\Http\Resources\Admin\CustomerSubscriptionResource;
 use App\Http\Resources\Admin\SubscriptionOrderResource;
 use App\Http\Resources\Admin\RefundRequestResource;
 use App\Services\Payment\RefundRequestService;
+use App\Services\Subscription\SubscriptionPurchaseService;
 use App\Support\SubscriptionPricing;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -20,7 +25,8 @@ use Illuminate\Pagination\LengthAwarePaginator;
 class SubscriptionController extends BaseApiController
 {
     public function __construct(
-        protected RefundRequestService $refundRequestService
+        protected RefundRequestService $refundRequestService,
+        protected SubscriptionPurchaseService $purchaseService
     ) {}
 
     /**
@@ -341,6 +347,81 @@ class SubscriptionController extends BaseApiController
     }
 
     /**
+     * Create a customer subscription from the admin dashboard (call center).
+     */
+    public function storeCustomerSubscription(StoreCustomerSubscriptionRequest $request): JsonResponse
+    {
+        try {
+            $validated = $request->validated();
+            $customer = Customer::findOrFail($validated['customer_id']);
+
+            $validated['source'] = 'call_center';
+
+            $admin = $request->user();
+            if ($admin instanceof Admin) {
+                $validated['acting_admin_id'] = $admin->id;
+            }
+
+            $result = $this->purchaseService->purchase($customer, $validated);
+
+            if (empty($result['is_checkout'])) {
+                $customerSubscription = $result['customer_subscription']->load([
+                    'customer',
+                    'subscription.offer.conditions.product',
+                    'subscription.offer.conditions.productVariant',
+                    'subscription.offer.rewards.product',
+                    'subscription.offer.rewards.productVariant',
+                    'invoice.payments',
+                    'orders' => fn ($q) => $q->orderBy('order_sequence'),
+                    'orders.items.product',
+                    'orders.items.productVariant',
+                    'refundRequests' => fn ($q) => $q->orderBy('created_at', 'desc'),
+                ])->loadCount([
+                    'orders as completed_orders_count' => fn ($q) => $q->where('status', 'delivered'),
+                    'orders as pending_orders_count' => fn ($q) => $q->where('status', 'pending'),
+                    'orders as cancelled_orders_count' => fn ($q) => $q->where('status', 'cancelled'),
+                ]);
+
+                logAdminActivity('created', 'CustomerSubscription', $customerSubscription->id, [
+                    'customer_id' => $customer->id,
+                    'subscription_id' => $customerSubscription->subscription_id,
+                    'source' => 'call_center',
+                ]);
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Customer subscription created successfully.',
+                    'data' => new CustomerSubscriptionResource($customerSubscription),
+                    'payment_link' => null,
+                    'is_checkout' => false,
+                ], 201);
+            }
+
+            $checkout = $result['checkout'];
+            logAdminActivity('created', 'SubscriptionCheckout', $checkout->id, [
+                'customer_id' => $customer->id,
+                'subscription_id' => $validated['subscription_id'],
+                'source' => 'call_center',
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Complete payment to create the customer subscription.',
+                'data' => new SubscriptionCheckoutResource($checkout),
+                'payment_link' => $result['payment_link'],
+                'is_checkout' => true,
+            ], 201);
+        } catch (\Exception $e) {
+            $code = (int) $e->getCode();
+            if ($code >= 400 && $code < 500) {
+                return $this->errorResponse($e->getMessage(), $code);
+            }
+
+            return $this->serverErrorResponse('Failed to create customer subscription: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * List all purchased customer subscriptions with filters.
      */
     public function customerSubscriptionsIndex(Request $request): JsonResponse
@@ -350,7 +431,7 @@ class SubscriptionController extends BaseApiController
             'status' => 'nullable|in:pending_payment,active,paused,cancelled,completed,pending_cancellation',
             'customer_id' => 'nullable|integer|exists:customers,id',
             'subscription_id' => 'nullable|integer|exists:subscriptions,id',
-            'source' => 'nullable|in:app,web',
+            'source' => 'nullable|in:app,web,call_center',
             'date_from' => 'nullable|date',
             'date_to' => 'nullable|date|after_or_equal:date_from',
             'per_page' => 'nullable|integer|min:1|max:100',

@@ -24,6 +24,7 @@ class CouponController extends BaseApiController
     {
         $customerId = Auth::guard('sanctum')->id();
         $orderAmount = $request->validated('order_amount');
+        $eligibleOrderAmount = $request->validated('eligible_order_amount');
         $variantIds = $request->validated('variant_ids') ?? [];
         $deviceId = DeviceId::fromRequest($request);
 
@@ -42,12 +43,26 @@ class CouponController extends BaseApiController
 
         $coupon = $result['coupon'];
 
+        $calculation = $this->couponService->calculateFinalDiscount(
+            $coupon,
+            $orderAmount !== null ? (float) $orderAmount : null,
+            $eligibleOrderAmount !== null ? (float) $eligibleOrderAmount : null
+        );
+
         $payload = [
             'coupon_code' => $coupon->code,
             'coupon_type' => $coupon->type,
             'discount_type' => $coupon->discount_type,
             'discount_value' => (float) $coupon->discount_value,
+            'maximum_discount_amount' => $coupon->maximum_discount_amount !== null
+                ? (float) $coupon->maximum_discount_amount
+                : null,
             'minimum_order_amount' => (float) ($coupon->minimum_order_amount ?? 0),
+            'order_amount' => $orderAmount !== null ? round((float) $orderAmount, 3) : null,
+            'discount_base_amount' => $calculation['discount_base_amount'],
+            'final_discount' => $calculation['final_discount'],
+            'final_amount' => $calculation['final_amount'],
+            'is_maximum_discount_applied' => $calculation['is_maximum_discount_applied'],
         ];
 
         if ($coupon->type === Coupon::TYPE_PRODUCT_VARIANT) {

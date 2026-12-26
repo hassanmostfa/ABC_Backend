@@ -44,7 +44,7 @@ class StoreGeneralNotificationRequest extends FormRequest
 
             $offer = Offer::query()->find($this->input('offer_id'));
 
-            if (!$offer || $offer->is_subscription) {
+            if (!$offer || $offer->is_subscription || $offer->isDashboardOnly() || $offer->isCustomerSpecific()) {
                 $validator->errors()->add('offer_id', 'The selected offer is not available in the mobile app.');
                 return;
             }

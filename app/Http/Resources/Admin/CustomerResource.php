@@ -27,6 +27,7 @@ class CustomerResource extends JsonResource
             'customer_code' => $this->customer_code,
             'email' => $this->email,
             'points' => (int) ($this->points ?? 0),
+            'referral_count' => (int) ($this->referrals_count ?? $this->referral_count),
             'wallet_balance' => (float) (
                 $this->relationLoaded('wallet')
                     ? ($this->wallet->balance ?? 0)

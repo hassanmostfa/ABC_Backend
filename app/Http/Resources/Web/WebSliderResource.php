@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Web;
 
+use App\Support\SliderTarget;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use App\Traits\ManagesFileUploads;
@@ -20,6 +21,8 @@ class WebSliderResource extends JsonResource
         return [
             'id' => $this->id,
             'image' => $this->getFileUrl($this->image, 'public', 'no-image.png'),
+            'target_type' => $this->target_type,
+            'target_value' => SliderTarget::present($this->resource, $request),
         ];
     }
 }

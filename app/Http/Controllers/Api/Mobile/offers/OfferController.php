@@ -28,9 +28,11 @@ class OfferController extends BaseApiController
             $perPage = $request->input('per_page', 15);
             $filters = $request->offerFilters(activeOnly: true);
             
-            // Exclude subscription offers for mobile
+            // Exclude subscription and dashboard-only offers for mobile
             $filters['exclude_subscription'] = true;
+            $filters['exclude_dashboard_only'] = true;
             $filters['sort_by_price'] = true;
+            unset($filters['is_dashboard_only']);
             
             // Get offers using repository
             $offers = $this->offerRepository->getAllPaginated($filters, $perPage);
@@ -74,7 +76,7 @@ class OfferController extends BaseApiController
             // Find offer using repository
             $offer = $this->offerRepository->findById($id);
 
-            if (!$offer || $offer->is_subscription) {
+            if (!$offer || $offer->is_subscription || $offer->isDashboardOnly() || $offer->isCustomerSpecific()) {
                 return $this->notFoundResponse('Offer not found');
             }
 

@@ -40,4 +40,9 @@ interface ContactUsRepositoryInterface
      */
     public function markAsRead(int $id): bool;
 
+    /**
+     * Save an admin reply on a contact message and mark it as read
+     */
+    public function reply(int $id, string $reply, ?int $adminId = null): ?ContactUs;
+
 }

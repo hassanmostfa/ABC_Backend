@@ -152,7 +152,7 @@ class OrderService
         $offersToAttach = [];
 
         foreach ($offersData as $offerData) {
-            $offer = $this->offerService->validateOffer($offerData['offer_id'], $data['customer_id'] ?? null);
+            $offer = $this->offerService->validateOffer($offerData['offer_id'], $data['customer_id'] ?? null, $data['source'] ?? null);
             if ($offer) {
                 $quantity = $offerData['quantity'];
                 for ($i = 0; $i < $quantity; $i++) {
@@ -556,7 +556,7 @@ class OrderService
             // Sync offers first when provided so line rebuild uses the final offer set.
             $offersProvided = array_key_exists('offers', $data) || array_key_exists('offer_ids', $data);
             if ($offersProvided) {
-                $offersToSync = $this->resolveOffersToSync($data, $customerId, $applyingEdit === null);
+                $offersToSync = $this->resolveOffersToSync($data, $customerId, $applyingEdit === null, $currentOrder->source);
                 $order->offers()->sync($offersToSync);
                 $order->unsetRelation('offers');
             }
@@ -1525,7 +1525,7 @@ class OrderService
      * @param  array<string, mixed>  $data
      * @return array<int, array{quantity: int}>
      */
-    protected function resolveOffersToSync(array $data, mixed $customerId, bool $requireActiveOffers = true): array
+    protected function resolveOffersToSync(array $data, mixed $customerId, bool $requireActiveOffers = true, ?string $source = null): array
     {
         $offersData = [];
 
@@ -1555,7 +1555,7 @@ class OrderService
         $offersToSync = [];
         foreach ($offersData as $offerData) {
             $offer = $requireActiveOffers
-                ? $this->offerService->validateOffer($offerData['offer_id'], $customerId)
+                ? $this->offerService->validateOffer($offerData['offer_id'], $customerId, $source)
                 : $this->offerService->validateOfferForDeferredEditApply($offerData['offer_id'], $customerId);
             if ($offer) {
                 $offersToSync[$offer->id] = ['quantity' => max(1, (int) $offerData['quantity'])];

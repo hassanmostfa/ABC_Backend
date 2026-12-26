@@ -49,6 +49,22 @@ return [
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
 
+        'contact_us' => [
+            'transport' => env('CONTACT_US_MAIL_MAILER', 'smtp'),
+            'scheme' => env('CONTACT_US_MAIL_SCHEME'),
+            'url' => env('CONTACT_US_MAIL_URL'),
+            'host' => env('CONTACT_US_MAIL_HOST', '127.0.0.1'),
+            'port' => env('CONTACT_US_MAIL_PORT', 2525),
+            'username' => env('CONTACT_US_MAIL_USERNAME'),
+            'password' => env('CONTACT_US_MAIL_PASSWORD'),
+            'timeout' => null,
+            'local_domain' => env('CONTACT_US_MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
+            'from' => [
+                'address' => env('CONTACT_US_MAIL_FROM_ADDRESS') ?: env('MAIL_FROM_ADDRESS', 'hello@example.com'),
+                'name' => env('CONTACT_US_MAIL_FROM_NAME') ?: env('MAIL_FROM_NAME', 'Example'),
+            ],
+        ],
+
         'ses' => [
             'transport' => 'ses',
         ],

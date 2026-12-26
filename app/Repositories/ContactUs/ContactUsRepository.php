@@ -20,7 +20,7 @@ class ContactUsRepository implements ContactUsRepositoryInterface
      */
     public function getAllPaginated(array $filters = [], int $perPage = 15): LengthAwarePaginator
     {
-        $query = $this->model->query();
+        $query = $this->model->with('repliedBy');
 
         // Search functionality
         if (isset($filters['search']) && !empty($filters['search'])) {
@@ -28,16 +28,23 @@ class ContactUsRepository implements ContactUsRepositoryInterface
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'LIKE', "%{$search}%")
                   ->orWhere('email', 'LIKE', "%{$search}%")
-                  ->orWhere('message', 'LIKE', "%{$search}%");
+                  ->orWhere('message', 'LIKE', "%{$search}%")
+                  ->orWhere('reply', 'LIKE', "%{$search}%");
             });
         }
 
-        // Filter by read status
+        // Filter by read / reply status
         if (isset($filters['status']) && $filters['status'] !== '') {
             if ($filters['status'] === 'read') {
                 $query->where('is_read', true);
             } elseif ($filters['status'] === 'unread') {
                 $query->where('is_read', false);
+            } elseif ($filters['status'] === 'replied') {
+                $query->whereNotNull('reply')->where('reply', '!=', '');
+            } elseif ($filters['status'] === 'unreplied') {
+                $query->where(function ($q) {
+                    $q->whereNull('reply')->orWhere('reply', '');
+                });
             }
         }
 
@@ -46,7 +53,7 @@ class ContactUsRepository implements ContactUsRepositoryInterface
         $sortOrder = $filters['sort_order'] ?? 'desc';
         
         // Validate sort fields
-        $allowedSortFields = ['name', 'email', 'is_read', 'created_at', 'updated_at'];
+        $allowedSortFields = ['name', 'email', 'is_read', 'replied_at', 'created_at', 'updated_at'];
         if (!in_array($sortBy, $allowedSortFields)) {
             $sortBy = 'created_at';
         }
@@ -66,7 +73,7 @@ class ContactUsRepository implements ContactUsRepositoryInterface
      */
     public function getAll(): Collection
     {
-        return $this->model->orderBy('created_at', 'desc')->get();
+        return $this->model->with('repliedBy')->orderBy('created_at', 'desc')->get();
     }
 
     /**
@@ -74,7 +81,7 @@ class ContactUsRepository implements ContactUsRepositoryInterface
      */
     public function findById(int $id): ?ContactUs
     {
-        return $this->model->find($id);
+        return $this->model->with('repliedBy')->find($id);
     }
 
     /**
@@ -113,5 +120,26 @@ class ContactUsRepository implements ContactUsRepositoryInterface
         }
 
         return false;
+    }
+
+    /**
+     * Save an admin reply on a contact message and mark it as read
+     */
+    public function reply(int $id, string $reply, ?int $adminId = null): ?ContactUs
+    {
+        $contactMessage = $this->findById($id);
+
+        if (!$contactMessage) {
+            return null;
+        }
+
+        $contactMessage->update([
+            'reply' => $reply,
+            'replied_at' => now(),
+            'replied_by' => $adminId,
+            'is_read' => true,
+        ]);
+
+        return $contactMessage->fresh('repliedBy');
     }
 }

@@ -670,9 +670,17 @@ class OttuService
             'payment_link' => $link,
         ];
 
+        $draft = $checkout->draft();
+        $actingAdminId = isset($draft['acting_admin_id']) && is_numeric($draft['acting_admin_id'])
+            ? (int) $draft['acting_admin_id']
+            : null;
+        $creator = $actingAdminId
+            ? PaymentCreatorResolver::forAdmin($actingAdminId)
+            : PaymentCreatorResolver::forCustomer((int) $checkout->customer_id);
+
         $payment = Payment::firstOrCreate(
             ['gateway' => 'ottu', 'track_id' => $sessionId],
-            array_merge($attributes, PaymentCreatorResolver::forCustomer((int) $checkout->customer_id), [
+            array_merge($attributes, $creator, [
                 'payment_number' => $this->generatePaymentNumber(),
                 'status' => Payment::STATUS_PENDING,
             ])

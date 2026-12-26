@@ -50,6 +50,13 @@ class OfferRequest extends FormRequest
                 $this->merge(['rewards' => $decoded]);
             }
         }
+
+        if ($this->has('customer_ids') && is_string($this->customer_ids)) {
+            $decoded = json_decode($this->customer_ids, true);
+            if (json_last_error() === JSON_ERROR_NONE) {
+                $this->merge(['customer_ids' => $decoded]);
+            }
+        }
     }
 
     /**
@@ -74,6 +81,9 @@ class OfferRequest extends FormRequest
             'offer_end_date' => 'required|date|after:offer_start_date',
             'is_active' => 'boolean',
             'is_subscription' => 'boolean',
+            'is_dashboard_only' => 'boolean',
+            'customer_ids' => 'nullable|array',
+            'customer_ids.*' => 'integer|exists:customers,id',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',
             'type' => 'nullable|string|max:100',
             'points' => 'nullable|integer|min:0',
@@ -207,6 +217,10 @@ class OfferRequest extends FormRequest
             'offer_end_date.after' => 'تاريخ انتهاء العرض يجب أن يكون بعد تاريخ البداية.',
             'is_active.boolean' => 'حالة التفعيل يجب أن تكون صحيحة أو خاطئة.',
             'is_subscription.boolean' => 'حالة الاشتراك يجب أن تكون صحيحة أو خاطئة.',
+            'is_dashboard_only.boolean' => 'ظهور العرض في لوحة التحكم فقط يجب أن يكون صحيحاً أو خاطئاً.',
+            'customer_ids.array' => 'العملاء المحددون يجب أن يكونوا قائمة.',
+            'customer_ids.*.integer' => 'معرف العميل يجب أن يكون رقماً صحيحاً.',
+            'customer_ids.*.exists' => 'العميل المحدد غير موجود.',
             'image.image' => 'الصورة يجب أن تكون ملف صورة صحيح.',
             'image.mimes' => 'الصورة يجب أن تكون من نوع: jpeg, png, jpg, gif, webp.',
             'image.max' => 'حجم الصورة لا يجب أن يتجاوز 2048 كيلوبايت.',
@@ -256,6 +270,8 @@ class OfferRequest extends FormRequest
             'offer_end_date' => 'تاريخ انتهاء العرض',
             'is_active' => 'حالة التفعيل',
             'is_subscription' => 'حالة الاشتراك',
+            'is_dashboard_only' => 'الظهور في لوحة التحكم فقط',
+            'customer_ids' => 'العملاء المحددون',
             'image' => 'الصورة',
             'type' => 'النوع',
             'points' => 'النقاط',

@@ -7,6 +7,7 @@ use App\Repositories\Offers\OfferRepositoryInterface;
 use App\Http\Requests\OfferListFilterRequest;
 use App\Http\Resources\Admin\OfferResource;
 use App\Http\Requests\Admin\OfferRequest;
+use App\Support\KuwaitPhone;
 use App\Traits\ManagesFileUploads;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -100,6 +101,39 @@ class OfferController extends BaseApiController
     }
 
     /**
+     * Return offers assigned to the customer found by phone.
+     */
+    public function byPhone(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'phone' => 'required|string|max:30',
+            'active_only' => 'nullable|boolean',
+        ]);
+
+        $customer = KuwaitPhone::findCustomer($validated['phone']);
+
+        if (!$customer) {
+            return $this->notFoundResponse('Customer not found');
+        }
+
+        $offers = $this->offerRepository->getByCustomerId(
+            $customer->id,
+            $request->boolean('active_only')
+        );
+
+        return $this->successResponse([
+            'customer' => [
+                'id' => $customer->id,
+                'name' => $customer->name,
+                'phone' => $customer->phone,
+            ],
+            'offers' => OfferResource::collection($offers),
+        ], $offers->isEmpty()
+            ? 'No customer-specific offers found'
+            : 'Customer-specific offers retrieved successfully');
+    }
+
+    /**
      * Store a newly created offer in storage.
      */
     public function store(OfferRequest $request): JsonResponse
@@ -108,6 +142,9 @@ class OfferController extends BaseApiController
             $validatedData = $request->validated();
             $conditions = $validatedData['conditions'] ?? [];
             $rewards = $validatedData['rewards'] ?? [];
+            $customerIds = array_key_exists('customer_ids', $validatedData)
+                ? array_values(array_unique(array_map('intval', $validatedData['customer_ids'] ?? [])))
+                : null;
             
             // Handle image upload
             if ($request->hasFile('image')) {
@@ -115,8 +152,12 @@ class OfferController extends BaseApiController
                 $validatedData['image'] = $imagePath;
             }
             
-            // Remove conditions and rewards from offer data
-            unset($validatedData['conditions'], $validatedData['rewards']);
+            // Remove conditions, rewards, and customer assignments from offer data
+            unset($validatedData['conditions'], $validatedData['rewards'], $validatedData['customer_ids']);
+
+            if (!empty($customerIds)) {
+                $validatedData['is_dashboard_only'] = true;
+            }
             
             $offer = $this->offerRepository->create($validatedData);
             
@@ -130,6 +171,10 @@ class OfferController extends BaseApiController
             foreach ($rewards as $rewardData) {
                 $rewardData['offer_id'] = $offer->id;
                 $offer->rewards()->create($rewardData);
+            }
+
+            if ($customerIds !== null) {
+                $offer->customers()->sync($customerIds);
             }
             
             // Reload the offer with all relationships for response
@@ -173,6 +218,9 @@ class OfferController extends BaseApiController
         $validatedData = $request->validated();
         $conditions = $validatedData['conditions'] ?? [];
         $rewards = $validatedData['rewards'] ?? [];
+        $customerIds = array_key_exists('customer_ids', $validatedData)
+            ? array_values(array_unique(array_map('intval', $validatedData['customer_ids'] ?? [])))
+            : null;
         
         // Get the existing offer to check for old image
         $existingOffer = $this->offerRepository->findById($id);
@@ -188,8 +236,12 @@ class OfferController extends BaseApiController
             $validatedData['image'] = $imagePath;
         }
         
-        // Remove conditions and rewards from offer data
-        unset($validatedData['conditions'], $validatedData['rewards']);
+        // Remove conditions, rewards, and customer assignments from offer data
+        unset($validatedData['conditions'], $validatedData['rewards'], $validatedData['customer_ids']);
+
+        if (!empty($customerIds)) {
+            $validatedData['is_dashboard_only'] = true;
+        }
         
         $offer = $this->offerRepository->update($id, $validatedData);
 
@@ -209,6 +261,10 @@ class OfferController extends BaseApiController
         foreach ($rewards as $rewardData) {
             $rewardData['offer_id'] = $offer->id;
             $offer->rewards()->create($rewardData);
+        }
+
+        if ($customerIds !== null) {
+            $offer->customers()->sync($customerIds);
         }
 
         // Reload the offer with all relationships for response

@@ -157,6 +157,18 @@ class OfferResource extends JsonResource
             'offer_end_date' => \format_date_app_tz($this->offer_end_date),
             'is_active' => (bool) $this->is_active,
             'is_subscription' => (bool) $this->is_subscription,
+            'is_dashboard_only' => (bool) $this->is_dashboard_only,
+            'is_customer_specific' => $this->isCustomerSpecific(),
+            'customer_ids' => $this->whenLoaded('customers', fn () => $this->customers->pluck('id')->values(), []),
+            'customers' => $this->whenLoaded('customers', function () {
+                return $this->customers->map(function ($customer) {
+                    return [
+                        'id' => $customer->id,
+                        'name' => $customer->name,
+                        'phone' => $customer->phone,
+                    ];
+                })->values();
+            }, []),
             'image' => $this->getFileUrl($this->image, 'public', 'no-image.png'),
             'type' => $this->type,
             'points' => (int) $this->points,

@@ -911,6 +911,14 @@ class OttuPaymentProcessor
         }
 
         if (!$payment) {
+            $draft = $checkout->draft();
+            $actingAdminId = isset($draft['acting_admin_id']) && is_numeric($draft['acting_admin_id'])
+                ? (int) $draft['acting_admin_id']
+                : null;
+            $creator = $actingAdminId
+                ? PaymentCreatorResolver::forAdmin($actingAdminId)
+                : PaymentCreatorResolver::forCustomer((int) $checkout->customer_id);
+
             $payment = Payment::firstOrCreate(
                 ['gateway' => 'ottu', 'track_id' => $trackId],
                 array_merge([
@@ -927,7 +935,7 @@ class OttuPaymentProcessor
                     'method' => 'online',
                     'payment_link' => $checkout->payment_link,
                     'status' => Payment::STATUS_PENDING,
-                ], PaymentCreatorResolver::forCustomer((int) $checkout->customer_id))
+                ], $creator)
             );
         }
 
