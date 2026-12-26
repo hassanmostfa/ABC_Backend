@@ -4,12 +4,14 @@ namespace App\Services\Orders;
 
 use App\Jobs\DispatchErpOrderJob;
 use App\Models\OrderPendingEdit;
+use App\Models\PointsTransaction;
 use App\Repositories\Orders\OrderRepositoryInterface;
 use App\Repositories\Invoices\InvoiceRepositoryInterface;
 use App\Services\ERP\ErpOrderService;
 use App\Services\Payment\InvoiceService;
 use App\Services\Wallet\WalletService;
 use App\Services\Points\PointsService;
+use App\Services\Points\PointsTransactionService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -20,7 +22,8 @@ class OrderCancellationService
         protected InvoiceRepositoryInterface $invoiceRepository,
         protected InvoiceService $invoiceService,
         protected WalletService $walletService,
-        protected PointsService $pointsService
+        protected PointsService $pointsService,
+        protected PointsTransactionService $pointsTransactionService
     ) {}
 
     /**
@@ -90,10 +93,8 @@ class OrderCancellationService
         try {
             DB::beginTransaction();
 
-            // Refund points if used (skip if invoice already handled and points were cleared — still safe to refund once)
-            if ($invoice && $invoice->used_points > 0 && $order->customer_id) {
-                $this->pointsService->refundPoints($order->customer_id, $invoice->used_points);
-            }
+            // Restore redeemed order points on cancel and on approved full refund.
+            $this->restoreRedeemedOrderPoints($order, $invoice, $fromRefundApproval);
 
             if ($fromRefundApproval) {
                 // Invoice is marked refunded by RefundRequestService::approve.
@@ -170,6 +171,49 @@ class OrderCancellationService
             DB::rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * Give back points used on this order, once, when the order is cancelled
+     * or a full refund is approved.
+     */
+    protected function restoreRedeemedOrderPoints($order, $invoice, bool $fromRefundApproval): void
+    {
+        if (!$invoice || !$order->customer_id) {
+            return;
+        }
+
+        $usedPoints = (int) ($invoice->used_points ?? 0);
+        if ($usedPoints <= 0) {
+            return;
+        }
+
+        $alreadyRestored = PointsTransaction::query()
+            ->where('customer_id', $order->customer_id)
+            ->where('type', PointsTransaction::TYPE_POINTS_REFUNDED)
+            ->where('reference_type', \App\Models\Order::class)
+            ->where('reference_id', $order->id)
+            ->where('metadata->restored_on_order_close', true)
+            ->exists();
+
+        if ($alreadyRestored) {
+            return;
+        }
+
+        $this->pointsService->refundPoints((int) $order->customer_id, $usedPoints);
+
+        $reason = $fromRefundApproval
+            ? "Refunded {$usedPoints} points after approved refund of order {$order->order_number}"
+            : "Refunded {$usedPoints} points after cancelling order {$order->order_number}";
+
+        $this->pointsTransactionService->recordPointsRefunded(
+            (int) $order->customer_id,
+            $usedPoints,
+            (int) $order->id,
+            (float) ($invoice->points_discount ?? 0),
+            $reason,
+            ['restored_on_order_close' => true]
+        );
     }
 
     /**

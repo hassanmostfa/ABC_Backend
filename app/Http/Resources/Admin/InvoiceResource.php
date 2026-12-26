@@ -33,6 +33,7 @@ class InvoiceResource extends JsonResource
             'delivery_fee' => (float) ($this->delivery_fee ?? 0),
             'offer_discount' => (float) $this->offer_discount,
             'coupons_discount' => (float) ($this->coupons_discount ?? 0),
+            'coupon_code' => $this->coupon_code,
             'used_points' => (int) $this->used_points,
             'points_discount' => (float) $this->points_discount,
             'total_discount' => (float) $this->total_discount,

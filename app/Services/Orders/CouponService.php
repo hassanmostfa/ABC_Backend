@@ -226,6 +226,94 @@ class CouponService
         }
 
         $coupon = $validation['coupon'];
+        $computed = $this->computeDiscountForCoupon($coupon, $orderAmountAfterOffers, $orderContext);
+        if ($computed['coupons_discount'] <= 0 && $coupon->type === Coupon::TYPE_PRODUCT_VARIANT) {
+            throw new \InvalidArgumentException(
+                'This coupon applies only to specific products. Add an eligible product to your cart.'
+            );
+        }
+
+        return [
+            'coupons_discount' => $computed['coupons_discount'],
+            'coupon' => $coupon,
+            'coupon_code' => $coupon->code,
+            'eligible_variant_ids' => $computed['eligible_variant_ids'],
+        ];
+    }
+
+    /**
+     * Recalculate an already-redeemed coupon against a new cart.
+     * Usage, device, expiry, and active checks are skipped so an edit cannot
+     * fail just because the original redemption already consumed the coupon.
+     * Minimum order and product eligibility still apply to the new cart.
+     *
+     * @param  array{variant_ids?: int[], order_items?: array<int, array{variant_id?: int, total_price?: float|int|string, discount?: float|int|string}>}  $orderContext
+     * @return array{found: bool, coupons_discount: float, coupon_code: ?string, eligible_variant_ids: ?array<int>}
+     */
+    public function recalculateDiscountForExistingOrder(
+        string $couponCode,
+        float $orderAmountAfterOffers,
+        ?int $customerId = null,
+        array $orderContext = []
+    ): array {
+        $normalized = strtoupper(trim($couponCode));
+        $empty = [
+            'found' => false,
+            'coupons_discount' => 0.0,
+            'coupon_code' => $normalized !== '' ? $normalized : null,
+            'eligible_variant_ids' => null,
+        ];
+
+        if ($normalized === '') {
+            return $empty;
+        }
+
+        $coupon = Coupon::query()
+            ->with('productVariants')
+            ->where('code', $normalized)
+            ->first();
+
+        if (!$coupon) {
+            return $empty;
+        }
+
+        $kept = [
+            'found' => true,
+            'coupons_discount' => 0.0,
+            'coupon_code' => $coupon->code,
+            'eligible_variant_ids' => null,
+        ];
+
+        if ($coupon->customer_id !== null) {
+            if ($customerId === null || (int) $coupon->customer_id !== (int) $customerId) {
+                return $kept;
+            }
+        }
+
+        if ($orderAmountAfterOffers <= 0) {
+            return $kept;
+        }
+
+        if ($orderAmountAfterOffers < (float) $coupon->minimum_order_amount) {
+            return $kept;
+        }
+
+        $computed = $this->computeDiscountForCoupon($coupon, $orderAmountAfterOffers, $orderContext);
+
+        return [
+            'found' => true,
+            'coupons_discount' => $computed['coupons_discount'],
+            'coupon_code' => $coupon->code,
+            'eligible_variant_ids' => $computed['eligible_variant_ids'],
+        ];
+    }
+
+    /**
+     * @param  array{variant_ids?: int[], order_items?: array<int, array{variant_id?: int, total_price?: float|int|string, discount?: float|int|string}>}  $orderContext
+     * @return array{coupons_discount: float, eligible_variant_ids: ?array<int>}
+     */
+    private function computeDiscountForCoupon(Coupon $coupon, float $orderAmountAfterOffers, array $orderContext): array
+    {
         $eligibleVariantIds = null;
         $discountBase = $orderAmountAfterOffers;
 
@@ -243,12 +331,13 @@ class CouponService
                 $lineDiscount = (float) ($row['discount'] ?? 0);
                 $discountBase += max(0, $lineTotal - $lineDiscount);
             }
+        }
 
-            if ($discountBase <= 0) {
-                throw new \InvalidArgumentException(
-                    'This coupon applies only to specific products. Add an eligible product to your cart.'
-                );
-            }
+        if ($discountBase <= 0) {
+            return [
+                'coupons_discount' => 0.0,
+                'eligible_variant_ids' => $eligibleVariantIds,
+            ];
         }
 
         $discount = $this->calculateDiscount($coupon, $discountBase);
@@ -256,8 +345,6 @@ class CouponService
 
         return [
             'coupons_discount' => round($discount, 3),
-            'coupon' => $coupon,
-            'coupon_code' => $coupon->code,
             'eligible_variant_ids' => $eligibleVariantIds,
         ];
     }

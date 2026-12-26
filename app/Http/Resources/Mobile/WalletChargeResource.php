@@ -18,6 +18,8 @@ class WalletChargeResource extends JsonResource
             'reference' => $this->reference,
             'amount' => (float) $this->amount,
             'bonus_amount' => (float) ($this->bonus_amount ?? 0),
+            'bonus_points' => app(\App\Services\Points\PointsTransactionService::class)
+                ->pointsForBonusAmount((float) ($this->bonus_amount ?? 0)),
             'total_amount' => (float) ($this->total_amount ?? $this->amount),
             'offer_id' => $this->wallet_charge_offer_id,
             'offer' => $this->when(

@@ -71,6 +71,8 @@ class WalletController extends BaseApiController
             'payment' => new WalletChargeResource($result['payment']),
             'amount' => $result['amount'],
             'bonus_amount' => $result['bonus_amount'],
+            'bonus_points' => app(\App\Services\Points\PointsTransactionService::class)
+                ->pointsForBonusAmount((float) $result['bonus_amount']),
             'total_amount' => $result['total_amount'],
         ], 'Payment link generated successfully');
     }

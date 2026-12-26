@@ -249,6 +249,46 @@ class OrderItemService
     /**
      * Re-spread a special order's granted discount over an order's persisted lines and refresh their tax.
      */
+    /**
+     * Re-apply an order-level coupon discount onto the current lines after a cart rebuild.
+     *
+     * @param  array<int>|null  $eligibleVariantIds
+     */
+    public function reallocateCouponDiscountForOrder(
+        int $orderId,
+        float $couponsDiscount,
+        float $totalAmount,
+        float $offerDiscount,
+        ?array $eligibleVariantIds = null
+    ): void {
+        $items = $this->orderItemRepository->getByOrder($orderId)->values();
+        if ($items->isEmpty()) {
+            return;
+        }
+
+        $rows = $items->map(fn ($item) => [
+            'variant_id' => $item->variant_id,
+            'total_price' => (float) $item->total_price,
+            'discount' => (float) ($item->discount ?? 0),
+        ])->all();
+
+        $this->applyCouponDiscountToLines(
+            $rows,
+            $couponsDiscount,
+            $totalAmount,
+            $offerDiscount,
+            $eligibleVariantIds
+        );
+        $this->applyLineTax($rows);
+
+        foreach ($items as $index => $item) {
+            $this->orderItemRepository->update($item->id, [
+                'discount' => $rows[$index]['discount'],
+                'tax' => $rows[$index]['tax'],
+            ]);
+        }
+    }
+
     public function reallocateSpecialDiscountForOrder(int $orderId, float $specialDiscount): void
     {
         $items = $this->orderItemRepository->getByOrder($orderId)->values();

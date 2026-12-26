@@ -39,6 +39,10 @@ class PaymentResource extends JsonResource
             'payment_number' => $this->payment_number,
             'amount' => (float) $this->amount,
             'bonus_amount' => (float) ($this->bonus_amount ?? 0),
+            'bonus_points' => $this->type === 'wallet_charge'
+                ? app(\App\Services\Points\PointsTransactionService::class)
+                    ->pointsForBonusAmount((float) ($this->bonus_amount ?? 0))
+                : null,
             'total_amount' => isset($this->total_amount) ? (float) $this->total_amount : null,
             'wallet_charge_offer_id' => $this->wallet_charge_offer_id,
             'wallet_charge_offer' => $this->when(
@@ -48,6 +52,8 @@ class PaymentResource extends JsonResource
                     'charge_amount' => (float) $this->walletChargeOffer->charge_amount,
                     'get_amount' => (float) $this->walletChargeOffer->get_amount,
                     'bonus_amount' => $this->walletChargeOffer->bonusAmount(),
+                    'bonus_points' => app(\App\Services\Points\PointsTransactionService::class)
+                        ->pointsForBonusAmount($this->walletChargeOffer->bonusAmount()),
                 ]
             ),
             'method' => $this->method,

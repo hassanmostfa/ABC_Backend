@@ -46,6 +46,9 @@ class PointsTransactionResource extends JsonResource
         return match ($this->type) {
             'points_to_wallet' => 'Points converted to wallet',
             'points_earned' => 'Points earned',
+            'wallet_charge_bonus' => 'Wallet charge bonus',
+            'points_redeemed' => 'Points redeemed',
+            'points_refunded' => 'Points refunded',
             default => $this->type,
         };
     }

@@ -54,7 +54,9 @@ class CustomerWalletTransactionLedger
     {
         return $payments->map(function (Payment $payment) {
             $direction = $this->paymentDirection($payment);
-            $amount = (float) ($payment->total_amount ?? $payment->amount ?? 0);
+            $amount = $payment->type === Payment::TYPE_WALLET_CHARGE
+                ? (float) ($payment->amount ?? 0)
+                : (float) ($payment->total_amount ?? $payment->amount ?? 0);
             $paidAt = $payment->paid_at ?? $payment->created_at;
 
             return [

@@ -18,6 +18,7 @@ class Invoice extends Model
         'delivery_fee',
         'offer_discount',
         'coupons_discount',
+        'coupon_code',
         'special_discount',
         'used_points',
         'points_discount',

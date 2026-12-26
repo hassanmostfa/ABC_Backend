@@ -11,6 +11,9 @@ class PointsTransaction extends Model
 
     const TYPE_POINTS_TO_WALLET = 'points_to_wallet';
     const TYPE_POINTS_EARNED = 'points_earned';
+    const TYPE_WALLET_CHARGE_BONUS = 'wallet_charge_bonus';
+    const TYPE_POINTS_REDEEMED = 'points_redeemed';
+    const TYPE_POINTS_REFUNDED = 'points_refunded';
 
     protected $table = 'points_transactions';
 
@@ -26,7 +29,7 @@ class PointsTransaction extends Model
     ];
 
     protected $casts = [
-        'amount' => 'decimal:2',
+        'amount' => 'decimal:3',
         'points' => 'integer',
         'metadata' => 'array',
     ];

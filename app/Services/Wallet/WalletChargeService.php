@@ -9,6 +9,7 @@ use App\Repositories\Customers\CustomerRepositoryInterface;
 use App\Repositories\Payments\PaymentRepositoryInterface;
 use App\Repositories\WalletChargeOffers\WalletChargeOfferRepositoryInterface;
 use App\Services\Payment\OttuService;
+use App\Services\Points\PointsTransactionService;
 use App\Support\PaymentCreatorResolver;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -20,7 +21,8 @@ class WalletChargeService
         protected WalletService $walletService,
         protected OttuService $ottuService,
         protected PaymentRepositoryInterface $paymentRepository,
-        protected WalletChargeOfferRepositoryInterface $walletChargeOfferRepository
+        protected WalletChargeOfferRepositoryInterface $walletChargeOfferRepository,
+        protected PointsTransactionService $pointsTransactionService
     ) {}
 
     /**
@@ -103,7 +105,9 @@ class WalletChargeService
     }
 
     /**
-     * Process successful wallet charge - add balance to wallet
+     * Process successful wallet charge.
+     * The paid amount goes to the wallet. Offer/gift bonus stays a money value
+     * but is credited as points, not as wallet balance.
      */
     public function processSuccess(Payment $payment): bool
     {
@@ -118,31 +122,57 @@ class WalletChargeService
         try {
             DB::beginTransaction();
 
-            $this->walletService->addBalance($payment->customer_id, $payment->total_amount);
+            $lockedPayment = Payment::query()->whereKey($payment->id)->lockForUpdate()->first();
+            if (!$lockedPayment || $lockedPayment->type !== Payment::TYPE_WALLET_CHARGE) {
+                DB::rollBack();
+                return false;
+            }
+            if ($lockedPayment->status === 'completed') {
+                DB::commit();
+                return true;
+            }
 
-            $this->paymentRepository->update($payment->id, [
+            $chargedAmount = (float) $lockedPayment->amount;
+            $bonusAmount = (float) ($lockedPayment->bonus_amount ?? 0);
+            $bonusPoints = $this->pointsTransactionService->pointsForBonusAmount($bonusAmount);
+
+            $this->walletService->addBalance($lockedPayment->customer_id, $chargedAmount);
+
+            if ($bonusPoints > 0) {
+                $this->pointsTransactionService->awardWalletChargeBonusPoints(
+                    (int) $lockedPayment->customer_id,
+                    $bonusAmount,
+                    (int) $lockedPayment->id,
+                    $lockedPayment->reference
+                );
+            }
+
+            $this->paymentRepository->update($lockedPayment->id, [
                 'status' => 'completed',
                 'paid_at' => now(),
             ]);
 
             DB::commit();
 
+            $payment = $lockedPayment->fresh() ?? $lockedPayment;
+
             try {
                 sendNotification(
                     null,
                     $payment->customer_id,
                     'Wallet Charged',
-                    "Your wallet was charged successfully with {$payment->amount}. Bonus added: {$payment->bonus_amount}.",
+                    "Your wallet was charged successfully with {$payment->amount}. Bonus {$payment->bonus_amount} KWD added as {$bonusPoints} points.",
                     'payment',
                     [
                         'payment_id' => $payment->id,
                         'reference' => $payment->reference,
                         'amount' => $payment->amount,
                         'bonus_amount' => $payment->bonus_amount,
+                        'bonus_points' => $bonusPoints,
                         'total_amount' => $payment->total_amount,
                     ],
                     'تم شحن المحفظة',
-                    "تم شحن محفظتك بنجاح بمبلغ {$payment->amount} مع إضافة بونص {$payment->bonus_amount}."
+                    "تم شحن محفظتك بنجاح بمبلغ {$payment->amount} مع إضافة بونص {$payment->bonus_amount} د.ك على شكل {$bonusPoints} نقطة."
                 );
             } catch (\Exception $e) {
                 Log::warning('Failed to dispatch wallet charge notification', [

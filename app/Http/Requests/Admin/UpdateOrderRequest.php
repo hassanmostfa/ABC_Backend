@@ -59,7 +59,7 @@ class UpdateOrderRequest extends FormRequest
             'offers.*.quantity' => 'required_with:offers.*.offer_id|integer|min:1',
             'offer_snapshot' => 'sometimes|nullable|array',
             'coupon_code' => 'sometimes|nullable|string|max:50',
-            // Dashboard edit form sends the coupon discount amount (orders store no coupon_code to re-resolve from).
+            // Legacy fallback for orders created before coupon_code was stored on the invoice.
             'coupons_discount' => 'sometimes|nullable|numeric|min:0',
             'delivery_type' => 'sometimes|nullable|in:pickup,delivery',
             // Gateway for the payment link created when an online order is edited to a higher total.

@@ -25,7 +25,7 @@ class SettingSeeder extends Seeder
             ],
             [
                 'key' => 'wallet_charge_gift',
-                'value' => '5', // Default gift percentage when no charge offer is selected (e.g. 5 = 5%, 50 KWD charge -> 52.5 KWD balance)
+                'value' => '5', // Default gift percentage when no charge offer is selected (e.g. 5 = 5%, 50 KWD charge -> 2.5 KWD bonus credited as points)
             ],
             [
                 'key' => 'minimum_wallet_charge',

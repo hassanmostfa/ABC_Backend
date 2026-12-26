@@ -735,6 +735,8 @@ Route::middleware('api.auth')->prefix('mobile/points-transactions')->group(funct
    Route::get('/convert-settings', [MobilePointsTransactionController::class, 'convertSettings']);
 });
 
+Route::middleware('api.auth')->post('/points-transactions/discount', [MobilePointsTransactionController::class, 'calculateDiscount']);
+
 // =====================================================================================================
 // ================== Mobile Wallet Routes (Protected) ======================================================
 // =====================================================================================================

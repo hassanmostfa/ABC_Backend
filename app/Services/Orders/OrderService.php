@@ -20,6 +20,7 @@ use App\Services\Payment\OttuService;
 use App\Services\Payment\InvoiceService;
 use App\Services\Wallet\WalletService;
 use App\Services\Points\PointsService;
+use App\Services\Points\PointsTransactionService;
 use App\Services\ERP\ErpOrderService;
 use App\Jobs\DispatchErpOrderJob;
 use App\Jobs\SendOrderCreatedNotificationsJob;
@@ -36,6 +37,7 @@ class OrderService
     protected $invoiceService;
     protected $walletService;
     protected $pointsService;
+    protected PointsTransactionService $pointsTransactionService;
     protected $customerRepository;
     protected $ottuService;
     protected $ottuPaymentProcessor;
@@ -50,6 +52,7 @@ class OrderService
         InvoiceService $invoiceService,
         WalletService $walletService,
         PointsService $pointsService,
+        PointsTransactionService $pointsTransactionService,
         CustomerRepositoryInterface $customerRepository,
         OttuService $ottuService,
         OttuPaymentProcessor $ottuPaymentProcessor,
@@ -64,6 +67,7 @@ class OrderService
         $this->invoiceService = $invoiceService;
         $this->walletService = $walletService;
         $this->pointsService = $pointsService;
+        $this->pointsTransactionService = $pointsTransactionService;
         $this->customerRepository = $customerRepository;
         $this->ottuService = $ottuService;
         $this->ottuPaymentProcessor = $ottuPaymentProcessor;
@@ -420,6 +424,13 @@ class OrderService
 
         if ($draft->usedPoints > 0 && $order->customer_id) {
             $this->pointsService->deductPoints($order->customer_id, $draft->usedPoints);
+            $this->pointsTransactionService->recordPointsRedeemed(
+                (int) $order->customer_id,
+                (int) $draft->usedPoints,
+                (int) $order->id,
+                (float) $draft->pointsDiscount,
+                "Redeemed {$draft->usedPoints} points on order {$order->order_number}"
+            );
         }
 
         if ($draft->appliedCouponCode) {
@@ -451,7 +462,8 @@ class OrderService
             $draft->pointsDiscount,
             $invoiceAmounts['totalDiscount'],
             $shouldMarkInvoicePaid,
-            $draft->specialDiscount
+            $draft->specialDiscount,
+            $draft->appliedCouponCode
         );
 
         if ($isWalletPayment) {
@@ -626,21 +638,45 @@ class OrderService
             );
             $usedPoints = $pointsResult['usedPoints'];
             $pointsDiscount = $pointsResult['pointsDiscount'];
+            if ($order->customer_id && array_key_exists('used_points', $data) && (int) $usedPoints !== (int) $oldUsedPoints) {
+                if ((int) $oldUsedPoints > 0) {
+                    $this->pointsTransactionService->recordPointsRefunded(
+                        (int) $order->customer_id,
+                        (int) $oldUsedPoints,
+                        (int) $id,
+                        (float) ($currentInvoice->points_discount ?? 0),
+                        "Refunded {$oldUsedPoints} points after editing order {$order->order_number}"
+                    );
+                }
+                if ((int) $usedPoints > 0) {
+                    $this->pointsTransactionService->recordPointsRedeemed(
+                        (int) $order->customer_id,
+                        (int) $usedPoints,
+                        (int) $id,
+                        (float) $pointsDiscount,
+                        "Redeemed {$usedPoints} points on order {$order->order_number}"
+                    );
+                }
+            }
             $offerDiscount = $calculatedOfferDiscount ?? ($currentInvoice ? ($currentInvoice->offer_discount ?? 0.00) : 0.00);
             $currentTotalAmount = $recalculatedTotalAmount ?? ($order->total_amount ?? 0);
-            $couponsDiscount = $this->resolveCouponsDiscountForOrderUpdate(
+            $couponResolution = $this->resolveCouponsDiscountForOrderUpdate(
                 $id,
                 $data,
                 $order,
                 $currentTotalAmount,
                 $offerDiscount,
                 $currentInvoice,
-                $applyPaidDeferredEdit
+                $applyPaidDeferredEdit,
+                $cartUpdateRequested
             );
+            $couponsDiscount = $couponResolution['coupons_discount'];
+            $appliedCouponCode = $couponResolution['coupon_code'];
 
             // Keep the resolved discount in the payload parked with a deferred edit, so applying
             // it after payment reuses this exact amount instead of the pre-edit invoice discount.
             $requestedData['coupons_discount'] = $couponsDiscount;
+            $requestedData['coupon_code'] = $appliedCouponCode;
 
             // Same basis as create: minimums use the payable value after offer/coupon/points discounts.
             $finalAmountAfterAllDiscounts = max(
@@ -679,6 +715,18 @@ class OrderService
             $specialDiscount = (float) ($currentInvoice->special_discount ?? 0);
             if ($specialDiscount > 0 && $recalculatedTotalAmount !== null) {
                 $this->orderItemService->reallocateSpecialDiscountForOrder($id, $specialDiscount);
+            }
+
+            // Cart rebuild recreates lines with offer discounts only; put the coupon back on the lines
+            // so invoice totals, ERP, and the dashboard stay aligned.
+            if ($cartUpdateRequested) {
+                $this->orderItemService->reallocateCouponDiscountForOrder(
+                    $id,
+                    $couponsDiscount,
+                    (float) $currentTotalAmount,
+                    (float) $offerDiscount,
+                    $couponResolution['eligible_variant_ids']
+                );
             }
 
             // Calculate invoice amounts (includes delivery fee if delivery)
@@ -799,7 +847,9 @@ class OrderService
                     $pointsDiscount,
                     $invoiceAmounts['totalDiscount'],
                     $isWalletPayment, // Pass isPaid flag
-                    $specialDiscount
+                    $specialDiscount,
+                    $appliedCouponCode,
+                    true
                 );
             }
 
@@ -2121,14 +2171,14 @@ class OrderService
 
     /**
      * Resolve coupon discount on order update so the invoice amount due and any payment
-     * link generated for the edit always include the coupon:
-     *  - a deferred edit being applied reuses the discount resolved when it was parked
-     *    (stored in its payload), not the pre-edit invoice discount;
-     *  - an explicit coupon_code is resolved from the coupon itself;
-     *  - a coupons_discount amount sent by the dashboard edit form is honoured (orders
-     *    store no coupon_code to re-resolve from), capped at the post-offer total;
-     *  - otherwise the order's existing coupon discount carries over (capped the same
-     *    way) instead of being dropped when items/offers are rebuilt.
+     * link / refund generated for the edit always match the new cart:
+     *  - a deferred edit being applied reuses the discount resolved when it was parked;
+     *  - an explicit coupon_code is applied or removed;
+     *  - otherwise the coupon already stored on the invoice is recalculated against the
+     *    new order total (percentage, max cap, minimum order, product eligibility);
+     *  - legacy orders with only a discount amount keep that amount, capped at the new total.
+     *
+     * @return array{coupons_discount: float, coupon_code: ?string, eligible_variant_ids: ?array<int>}
      */
     protected function resolveCouponsDiscountForOrderUpdate(
         int $orderId,
@@ -2137,47 +2187,147 @@ class OrderService
         float $totalAmount,
         float $offerDiscount,
         ?Invoice $currentInvoice,
-        bool $applyPaidDeferredEdit = false
-    ): float {
+        bool $applyPaidDeferredEdit = false,
+        bool $cartUpdateRequested = false
+    ): array {
         $postOfferTotal = max(0.0, $totalAmount - $offerDiscount);
+        $storedCode = $this->normalizeCouponCode($currentInvoice->coupon_code ?? null);
+        $fallbackDiscount = min((float) ($currentInvoice->coupons_discount ?? 0.00), $postOfferTotal);
 
         if ($applyPaidDeferredEdit) {
-            if (array_key_exists('coupons_discount', $data) && is_numeric($data['coupons_discount'])) {
-                return min(max(0.0, (float) $data['coupons_discount']), $postOfferTotal);
-            }
+            $parkedDiscount = array_key_exists('coupons_discount', $data) && is_numeric($data['coupons_discount'])
+                ? min(max(0.0, (float) $data['coupons_discount']), $postOfferTotal)
+                : $fallbackDiscount;
+            $parkedCode = array_key_exists('coupon_code', $data)
+                ? $this->normalizeCouponCode($data['coupon_code'] ?? null)
+                : $storedCode;
 
-            return min((float) ($currentInvoice->coupons_discount ?? 0.00), $postOfferTotal);
+            return [
+                'coupons_discount' => $parkedDiscount,
+                'coupon_code' => $parkedDiscount > 0 ? ($parkedCode ?: $storedCode) : $parkedCode,
+                'eligible_variant_ids' => null,
+            ];
         }
 
+        $order->load('items');
+        $orderItemsData = $order->items
+            ->map(fn ($item) => [
+                'variant_id' => $item->variant_id,
+                'total_price' => $item->total_price,
+                'discount' => $item->discount,
+            ])
+            ->all();
+        $customerId = isset($data['customer_id']) ? (int) $data['customer_id'] : ($order->customer_id ? (int) $order->customer_id : null);
+
         if (array_key_exists('coupon_code', $data)) {
-            $couponCode = trim((string) ($data['coupon_code'] ?? ''));
-            if ($couponCode === '') {
-                return 0.0;
+            $couponCode = $this->normalizeCouponCode($data['coupon_code'] ?? null);
+            if ($couponCode === null) {
+                return [
+                    'coupons_discount' => 0.0,
+                    'coupon_code' => null,
+                    'eligible_variant_ids' => null,
+                ];
             }
 
-            $order->load('items');
-            $orderItemsData = $order->items
-                ->map(fn ($item) => ['variant_id' => $item->variant_id])
-                ->all();
+            if ($storedCode !== null && strcasecmp($storedCode, $couponCode) === 0) {
+                return $this->recalculateStoredCouponDiscount(
+                    $couponCode,
+                    $totalAmount,
+                    $offerDiscount,
+                    $customerId,
+                    $orderItemsData,
+                    $fallbackDiscount
+                );
+            }
 
             $resolution = $this->resolveCouponsDiscountForOrder(
                 [
                     'coupon_code' => $couponCode,
-                    'customer_id' => $data['customer_id'] ?? $order->customer_id,
+                    'customer_id' => $customerId,
                 ],
                 $totalAmount,
                 $offerDiscount,
                 $orderItemsData
             );
 
-            return $resolution['coupons_discount'];
+            return [
+                'coupons_discount' => $resolution['coupons_discount'],
+                'coupon_code' => $resolution['coupon_code'],
+                'eligible_variant_ids' => $resolution['eligible_variant_ids'],
+            ];
+        }
+
+        if ($storedCode !== null && $cartUpdateRequested) {
+            return $this->recalculateStoredCouponDiscount(
+                $storedCode,
+                $totalAmount,
+                $offerDiscount,
+                $customerId,
+                $orderItemsData,
+                $fallbackDiscount
+            );
         }
 
         if (array_key_exists('coupons_discount', $data) && is_numeric($data['coupons_discount'])) {
-            return min(max(0.0, (float) $data['coupons_discount']), $postOfferTotal);
+            return [
+                'coupons_discount' => min(max(0.0, (float) $data['coupons_discount']), $postOfferTotal),
+                'coupon_code' => null,
+                'eligible_variant_ids' => null,
+            ];
         }
 
-        return min((float) ($currentInvoice->coupons_discount ?? 0.00), $postOfferTotal);
+        return [
+            'coupons_discount' => $fallbackDiscount,
+            'coupon_code' => $storedCode,
+            'eligible_variant_ids' => null,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $orderItemsData
+     * @return array{coupons_discount: float, coupon_code: ?string, eligible_variant_ids: ?array<int>}
+     */
+    protected function recalculateStoredCouponDiscount(
+        string $couponCode,
+        float $totalAmount,
+        float $offerDiscount,
+        ?int $customerId,
+        array $orderItemsData,
+        float $fallbackDiscount
+    ): array {
+        $recalculated = $this->couponService->recalculateDiscountForExistingOrder(
+            $couponCode,
+            max(0.0, $totalAmount - $offerDiscount),
+            $customerId,
+            [
+                'variant_ids' => array_values(array_unique(array_filter(array_map(
+                    fn ($row) => (int) ($row['variant_id'] ?? 0),
+                    $orderItemsData
+                )))),
+                'order_items' => $orderItemsData,
+            ]
+        );
+
+        if (!$recalculated['found']) {
+            return [
+                'coupons_discount' => $fallbackDiscount,
+                'coupon_code' => $couponCode,
+                'eligible_variant_ids' => null,
+            ];
+        }
+
+        return [
+            'coupons_discount' => $recalculated['coupons_discount'],
+            'coupon_code' => $recalculated['coupon_code'],
+            'eligible_variant_ids' => $recalculated['eligible_variant_ids'],
+        ];
+    }
+
+    protected function normalizeCouponCode(mixed $couponCode): ?string
+    {
+        $normalized = strtoupper(trim((string) ($couponCode ?? '')));
+
+        return $normalized !== '' ? $normalized : null;
     }
 
     /**

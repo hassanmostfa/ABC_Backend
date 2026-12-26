@@ -80,13 +80,9 @@ class PointsService
     }
 
     /**
-     * Refund points to customer
-     *
-     * @param int $customerId
-     * @param int $points
-     * @return void
+     * Add points to customer
      */
-    public function refundPoints(int $customerId, int $points): void
+    public function addPoints(int $customerId, int $points): void
     {
         if ($points <= 0 || !$customerId) {
             return;
@@ -99,6 +95,18 @@ class PointsService
                 'points' => $currentPoints + $points
             ]);
         }
+    }
+
+    /**
+     * Refund points to customer
+     *
+     * @param int $customerId
+     * @param int $points
+     * @return void
+     */
+    public function refundPoints(int $customerId, int $points): void
+    {
+        $this->addPoints($customerId, $points);
     }
 
     /**

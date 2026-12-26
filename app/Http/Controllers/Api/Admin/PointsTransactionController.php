@@ -19,7 +19,7 @@ class PointsTransactionController extends BaseApiController
     {
         $request->validate([
             'customer_id' => 'nullable|integer|exists:customers,id',
-            'type' => 'nullable|in:points_to_wallet,points_earned',
+            'type' => 'nullable|in:points_to_wallet,points_earned,wallet_charge_bonus,points_redeemed,points_refunded',
             'date_from' => 'nullable|date',
             'date_to' => 'nullable|date|after_or_equal:date_from',
             'search' => 'nullable|string|max:255',

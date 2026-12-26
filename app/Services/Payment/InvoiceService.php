@@ -88,7 +88,8 @@ class InvoiceService
         float $pointsDiscount,
         float $totalDiscount,
         bool $isPaid = false,
-        float $specialDiscount = 0.00
+        float $specialDiscount = 0.00,
+        ?string $couponCode = null
     ) {
         $existingInvoice = $this->invoiceRepository->getByOrder($orderId);
         
@@ -102,6 +103,7 @@ class InvoiceService
                 'delivery_fee' => $deliveryFee,
                 'offer_discount' => $offerDiscount,
                 'coupons_discount' => $couponsDiscount,
+                'coupon_code' => $couponCode,
                 'special_discount' => $specialDiscount,
                 'used_points' => $usedPoints,
                 'points_discount' => $pointsDiscount,
@@ -186,7 +188,9 @@ class InvoiceService
         float $pointsDiscount,
         float $totalDiscount,
         bool $isPaid = false,
-        float $specialDiscount = 0.00
+        float $specialDiscount = 0.00,
+        ?string $couponCode = null,
+        bool $updateCouponCode = false
     ): void {
         $updateData = [
             'amount_due' => $amountDue,
@@ -199,6 +203,10 @@ class InvoiceService
             'points_discount' => $pointsDiscount,
             'total_discount' => $totalDiscount,
         ];
+
+        if ($updateCouponCode) {
+            $updateData['coupon_code'] = $couponCode;
+        }
 
         if ($isPaid) {
             $updateData['status'] = 'paid';
