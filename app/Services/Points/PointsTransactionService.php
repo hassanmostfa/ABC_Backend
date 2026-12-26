@@ -264,17 +264,25 @@ class PointsTransactionService
     }
 
     /**
-     * Get points transactions for a customer with pagination
+     * Get points transactions for a customer.
+     * When $perPage is null, every matching transaction is returned.
+     *
+     * @return \Illuminate\Contracts\Pagination\LengthAwarePaginator|\Illuminate\Database\Eloquent\Collection<int, PointsTransaction>
      */
-    public function getCustomerTransactions(int $customerId, array $filters = [], int $perPage = 15)
+    public function getCustomerTransactions(int $customerId, array $filters = [], ?int $perPage = null)
     {
         $query = PointsTransaction::where('customer_id', $customerId)
-            ->orderBy('created_at', 'desc');
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc');
 
         if (!empty($filters['type'])) {
             $query->where('type', $filters['type']);
         }
 
-        return $query->paginate($perPage);
+        if ($perPage !== null) {
+            return $query->paginate($perPage);
+        }
+
+        return $query->get();
     }
 }

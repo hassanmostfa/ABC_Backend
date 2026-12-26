@@ -6036,6 +6036,44 @@
                 }
               },
               "response": []
+            },
+            {
+              "name": "Calculate Points Discount",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{ADMIN_TOKEN}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n    \"points\": 20,\r\n    \"order_amount\": 15, // optional: caps discount like checkout\r\n    \"offer_discount\": 0 // optional\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{URL}}/points-transactions/discount",
+                  "host": [
+                    "{{URL}}"
+                  ],
+                  "path": [
+                    "points-transactions",
+                    "discount"
+                  ]
+                },
+                "description": "Returns the KD discount for a points amount. Optional order_amount caps the discount the same way as order create."
+              },
+              "response": []
             }
           ]
         },
@@ -8953,6 +8991,44 @@
                 }
               },
               "response": []
+            },
+            {
+              "name": "Calculate Points Discount",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{CUSTOMER_TOKEN}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n    \"points\": 20,\r\n    \"order_amount\": 15, // optional: caps discount like checkout\r\n    \"offer_discount\": 0 // optional\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{URL}}/points-transactions/discount",
+                  "host": [
+                    "{{URL}}"
+                  ],
+                  "path": [
+                    "points-transactions",
+                    "discount"
+                  ]
+                },
+                "description": "Returns the KD discount for a points amount. Optional order_amount caps the discount the same way as order create."
+              },
+              "response": []
             }
           ]
         },
@@ -10485,6 +10561,49 @@
                     "delivery-slots"
                   ]
                 }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "Points",
+          "item": [
+            {
+              "name": "Calculate Points Discount",
+              "request": {
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{CUSTOMER_TOKEN}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\r\n    \"points\": 20,\r\n    \"order_amount\": 15, // optional: caps discount like checkout\r\n    \"offer_discount\": 0 // optional\r\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{URL}}/points-transactions/discount",
+                  "host": [
+                    "{{URL}}"
+                  ],
+                  "path": [
+                    "points-transactions",
+                    "discount"
+                  ]
+                },
+                "description": "Returns the KD discount for a points amount. Optional order_amount caps the discount the same way as order create."
               },
               "response": []
             }

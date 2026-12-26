@@ -129,23 +129,29 @@ class PointsTransactionController extends BaseApiController
 
         $request->validate([
             'type' => 'nullable|in:points_to_wallet,points_earned,wallet_charge_bonus,points_redeemed,points_refunded',
-            'per_page' => 'nullable|integer|min:1|max:50',
+            'per_page' => 'nullable|integer|min:1|max:100',
         ]);
 
-        $filters = [
+        $filters = array_filter([
             'type' => $request->input('type'),
-        ];
-        $filters = array_filter($filters);
-        $perPage = $request->input('per_page', 15);
+        ]);
+        $perPage = $request->filled('per_page') ? (int) $request->input('per_page') : null;
 
         $transactions = $this->pointsTransactionService->getCustomerTransactions(
-            $customer->id,
+            (int) $customer->id,
             $filters,
             $perPage
         );
 
-        $transactions->through(fn ($t) => new PointsTransactionResource($t));
+        if ($perPage !== null) {
+            $transactions->through(fn ($t) => new PointsTransactionResource($t));
 
-        return $this->paginatedResponse($transactions, 'Transactions retrieved successfully');
+            return $this->paginatedResponse($transactions, 'Transactions retrieved successfully');
+        }
+
+        return $this->successResponse(
+            PointsTransactionResource::collection($transactions)->resolve(),
+            'Transactions retrieved successfully'
+        );
     }
 }
