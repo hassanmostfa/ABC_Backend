@@ -309,7 +309,7 @@ class OrderController extends BaseApiController
         }
 
         $validated = $request->validate([
-            'src' => 'nullable|string|in:knet,cc',
+            'src' => 'nullable|string|in:knet,cc,apple_pay',
         ]);
 
         $entity = $this->authorizeCheckoutOrOrder($id, $customer->id);

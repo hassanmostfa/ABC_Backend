@@ -34,7 +34,7 @@ class PointsTransactionService
             ];
         }
 
-        $minPointsToConvert = max(0, (int) Setting::getValue('min_points_to_convert', 10));
+        $minPointsToConvert = Setting::minPointsToConvert();
         if ($points < $minPointsToConvert) {
             return [
                 'success' => false,

@@ -481,7 +481,7 @@ class OrderController extends BaseApiController
     public function regeneratePaymentLink(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
-            'src' => 'nullable|string|in:knet,cc',
+            'src' => 'nullable|string|in:knet,cc,apple_pay',
         ]);
 
         $result = $this->orderService->regeneratePaymentLink($id, $validated['src'] ?? null);
@@ -718,7 +718,7 @@ class OrderController extends BaseApiController
     public function switchToPaymentLink(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
-            'src' => 'required|string|in:knet,cc',
+            'src' => 'required|string|in:knet,cc,apple_pay',
         ]);
 
         $result = $this->orderService->switchCashOrderToOnlinePayment($id, $validated['src']);

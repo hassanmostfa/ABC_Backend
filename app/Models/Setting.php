@@ -28,6 +28,7 @@ class Setting extends Model
         'wallet' => 'wallet_payment_enabled',
         'credit_card' => 'credit_card_payment_enabled',
         'knet' => 'knet_payment_enabled',
+        'apple_pay' => 'apple_pay_payment_enabled',
     ];
 
     /**
@@ -59,6 +60,14 @@ class Setting extends Model
     {
         $setting = self::where('key', $key)->first();
         return $setting ? $setting->value : $default;
+    }
+
+    /**
+     * Minimum points required to convert or redeem, from min_points_to_convert.
+     */
+    public static function minPointsToConvert(int $default = 10): int
+    {
+        return max(0, (int) self::getValue('min_points_to_convert', $default));
     }
 
     /**
@@ -160,7 +169,7 @@ class Setting extends Model
 
     /**
      * Whether a payment method is enabled (shown) in settings.
-     * Accepts 'cash', 'wallet', 'credit_card'/'credit'/'cc' and 'knet'.
+     * Accepts 'cash', 'wallet', 'credit_card'/'credit'/'cc', 'knet' and 'apple_pay'.
      * Unknown methods and missing rows default to true (shown), preserving current behaviour.
      */
     public static function isPaymentMethodEnabled(string $method): bool
@@ -169,6 +178,10 @@ class Setting extends Model
 
         if (in_array($method, ['credit', 'cc'], true)) {
             $method = 'credit_card';
+        }
+
+        if (in_array($method, ['applepay', 'apple-pay'], true)) {
+            $method = 'apple_pay';
         }
 
         $key = self::PAYMENT_METHOD_ENABLED_KEYS[$method] ?? null;

@@ -134,6 +134,10 @@ class SettingSeeder extends Seeder
                 'key' => 'knet_payment_enabled',
                 'value' => '1',
             ],
+            [
+                'key' => 'apple_pay_payment_enabled',
+                'value' => '1',
+            ],
             // Referral Settings
             [
                 'key' => 'referral_points',

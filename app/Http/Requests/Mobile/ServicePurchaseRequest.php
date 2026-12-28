@@ -16,7 +16,7 @@ class ServicePurchaseRequest extends FormRequest
         return [
             'service_id' => 'required|integer|exists:services,id',
             'payment_method' => 'nullable|string|in:wallet',
-            'src' => 'required_unless:payment_method,wallet|nullable|string|in:knet,cc,wallet',
+            'src' => 'required_unless:payment_method,wallet|nullable|string|in:knet,cc,apple_pay,wallet',
         ];
     }
 
@@ -27,7 +27,7 @@ class ServicePurchaseRequest extends FormRequest
             'service_id.exists' => 'The selected service does not exist.',
             'payment_method.in' => 'Payment method must be wallet.',
             'src.required_unless' => 'Payment source is required for online payment.',
-            'src.in' => 'Payment source must be knet, cc, or wallet.',
+            'src.in' => 'Payment source must be knet, cc, apple_pay, or wallet.',
         ];
     }
 }

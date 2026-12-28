@@ -45,6 +45,7 @@ class CustomerAddressResource extends JsonResource
             $data['apartment_number'] = $this->apartment_number;
             $data['floor'] = $this->floor;
             $data['street'] = $this->street;
+            $data['block'] = $this->block;
         } elseif ($this->type === 'house') {
             $data['house'] = $this->house;
             $data['street'] = $this->street;

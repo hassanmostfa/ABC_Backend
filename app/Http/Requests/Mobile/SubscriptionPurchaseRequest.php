@@ -25,7 +25,7 @@ class SubscriptionPurchaseRequest extends FormRequest
             'delivery_schedule' => 'required|array',
             'delivery_schedule.*' => 'required|date',
             'payment_method' => 'nullable|string|in:wallet',
-            'src' => 'required_unless:payment_method,wallet|nullable|string|in:knet,cc,wallet',
+            'src' => 'required_unless:payment_method,wallet|nullable|string|in:knet,cc,apple_pay,wallet',
             'source' => 'nullable|string|in:app,web',
         ];
 
@@ -56,7 +56,7 @@ class SubscriptionPurchaseRequest extends FormRequest
             'delivery_schedule.array' => 'مواعيد التوصيل يجب أن تكون مصفوفة',
             'src.required' => 'مصدر الدفع مطلوب',
             'src.required_unless' => 'مصدر الدفع مطلوب للدفع الإلكتروني',
-            'src.in' => 'مصدر الدفع يجب أن يكون knet أو cc أو wallet',
+            'src.in' => 'مصدر الدفع يجب أن يكون knet أو cc أو apple_pay أو wallet',
             'payment_method.in' => 'طريقة الدفع يجب أن تكون wallet',
             'source.in' => 'المصدر يجب أن يكون app أو web',
         ];

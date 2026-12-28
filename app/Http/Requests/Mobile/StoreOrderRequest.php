@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Mobile;
 
+use App\Models\Setting;
 use Illuminate\Support\Facades\Auth;
 
 class StoreOrderRequest extends MobileFormRequest
@@ -15,6 +16,7 @@ class StoreOrderRequest extends MobileFormRequest
     {
         $customer = Auth::guard('sanctum')->user();
         $request = $this;
+        $minPoints = Setting::minPointsToConvert();
 
         $rules = [
             'charity_id' => 'nullable|integer|exists:charities,id',
@@ -42,7 +44,7 @@ class StoreOrderRequest extends MobileFormRequest
                     }
                 },
             ],
-            'src' => 'required_if:payment_method,online_link|nullable|string|in:knet,cc',
+            'src' => 'required_if:payment_method,online_link|nullable|string|in:knet,cc,apple_pay',
             'offer_ids' => 'nullable|array',
             'offer_ids.*' => 'required_with:offer_ids|integer|exists:offers,id',
             'offers' => 'nullable|array',
@@ -53,7 +55,7 @@ class StoreOrderRequest extends MobileFormRequest
             'used_points' => [
                 'nullable',
                 'integer',
-                'min:10',
+                'min:' . $minPoints,
                 function ($attribute, $value, $fail) use ($customer, $request) {
                     if (!$value) {
                         return;
@@ -147,9 +149,9 @@ class StoreOrderRequest extends MobileFormRequest
             'items.*.quantity.integer' => $this->msg('The quantity must be a valid integer.', 'الكمية يجب أن تكون رقماً صحيحاً.'),
             'items.*.quantity.min' => $this->msg('The quantity must be at least 1.', 'الكمية يجب أن تكون 1 على الأقل.'),
             'used_points.integer' => $this->msg('The used points must be a valid integer.', 'النقاط المستخدمة يجب أن تكون رقماً صحيحاً.'),
-            'used_points.min' => $this->msg('The minimum points to use is 10.', 'الحد الأدنى للنقاط المستخدمة هو 10.'),
+            'used_points.min' => $this->msg('The minimum points to use is ' . Setting::minPointsToConvert() . '.', 'الحد الأدنى للنقاط المستخدمة هو ' . Setting::minPointsToConvert() . '.'),
             'src.required_if' => $this->msg('Payment source is required for online payment.', 'مصدر الدفع مطلوب للدفع الإلكتروني.'),
-            'src.in' => $this->msg('Payment source must be knet or cc.', 'مصدر الدفع يجب أن يكون knet أو cc.'),
+            'src.in' => $this->msg('Payment source must be knet, cc, or apple_pay.', 'مصدر الدفع يجب أن يكون knet أو cc أو apple_pay.'),
         ];
     }
 

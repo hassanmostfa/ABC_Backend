@@ -4,6 +4,7 @@ namespace App\Http\Requests\Admin;
 
 use Illuminate\Foundation\Http\FormRequest;
 use App\Models\Customer;
+use App\Models\Setting;
 
 class StoreOrderRequest extends FormRequest
 {
@@ -40,6 +41,8 @@ class StoreOrderRequest extends FormRequest
      */
     public function rules(): array
     {
+        $minPoints = Setting::minPointsToConvert();
+
         $rules = [
             'customer_id' => 'required|integer|exists:customers,id',
             'charity_id' => 'nullable|integer|exists:charities,id',
@@ -66,7 +69,7 @@ class StoreOrderRequest extends FormRequest
                     }
                 },
             ],
-            'src' => 'required_if:payment_method,online_link|nullable|string|in:knet,cc',
+            'src' => 'required_if:payment_method,online_link|nullable|string|in:knet,cc,apple_pay',
             'offer_ids' => 'nullable|array', // Backward compatibility: simple array of IDs
             'offer_ids.*' => 'required_with:offer_ids|integer|exists:offers,id',
             'offers' => 'nullable|array', // New format: array of objects with offer_id and quantity
@@ -77,7 +80,7 @@ class StoreOrderRequest extends FormRequest
             'used_points' => [
                 'nullable',
                 'integer',
-                'min:10',
+                'min:' . $minPoints,
                 function ($attribute, $value, $fail) {
                     if (!$value) {
                         return; // Skip validation if value is null or 0
@@ -173,9 +176,9 @@ class StoreOrderRequest extends FormRequest
             'items.*.quantity.integer' => 'The quantity must be a valid integer.',
             'items.*.quantity.min' => 'The quantity must be at least 1.',
             'used_points.integer' => 'The used points must be a valid integer.',
-            'used_points.min' => 'The minimum points to use is 10.',
+            'used_points.min' => 'The minimum points to use is ' . Setting::minPointsToConvert() . '.',
             'src.required_if' => 'Payment gateway source (src) is required for online payment.',
-            'src.in' => 'Payment gateway source must be knet or cc.',
+            'src.in' => 'Payment gateway source must be knet, cc, or apple_pay.',
         ];
     }
 

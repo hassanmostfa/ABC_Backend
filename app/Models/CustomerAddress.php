@@ -85,6 +85,7 @@ class CustomerAddress extends Model
             if ($this->apartment_number) $parts[] = 'Apt ' . $this->apartment_number;
             if ($this->floor) $parts[] = 'Floor ' . $this->floor;
             if ($this->street) $parts[] = $this->street;
+            if ($this->block) $parts[] = 'Block ' . $this->block;
         } elseif ($this->type === self::TYPE_HOUSE) {
             if ($this->house) $parts[] = $this->house;
             if ($this->street) $parts[] = $this->street;

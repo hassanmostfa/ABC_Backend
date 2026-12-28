@@ -16,7 +16,7 @@ class ConvertPointsToWalletRequest extends MobileFormRequest
     {
         $customer = Auth::guard('sanctum')->user();
         $maxPoints = $customer ? ($customer->points ?? 0) : 0;
-        $minPoints = (int) Setting::getValue('min_points_to_convert', 10);
+        $minPoints = Setting::minPointsToConvert();
         $request = $this;
 
         return [
@@ -35,7 +35,7 @@ class ConvertPointsToWalletRequest extends MobileFormRequest
 
     public function messages(): array
     {
-        $minPoints = (int) Setting::getValue('min_points_to_convert', 10);
+        $minPoints = Setting::minPointsToConvert();
 
         return [
             'points.required' => $this->msg('Points amount is required.', 'مبلغ النقاط مطلوب.'),

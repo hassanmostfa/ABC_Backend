@@ -28,7 +28,7 @@ class ChargeWalletRequest extends MobileFormRequest
                 'integer',
                 Rule::exists('wallet_charge_offers', 'id')->where('is_active', true),
             ],
-            'src' => 'required|string|in:knet,cc',
+            'src' => 'required|string|in:knet,cc,apple_pay',
         ];
     }
 
@@ -43,7 +43,7 @@ class ChargeWalletRequest extends MobileFormRequest
             'amount.min' => $this->msg("Minimum charge amount is {$minAmount} KWD.", "الحد الأدنى للشحن هو {$minAmount} د.ك."),
             'offer_id.exists' => $this->msg('Selected charge offer is not available.', 'عرض الشحن المحدد غير متاح.'),
             'src.required' => $this->msg('Payment source is required.', 'مصدر الدفع مطلوب.'),
-            'src.in' => $this->msg('Payment source must be knet or cc.', 'مصدر الدفع يجب أن يكون knet أو cc.'),
+            'src.in' => $this->msg('Payment source must be knet, cc, or apple_pay.', 'مصدر الدفع يجب أن يكون knet أو cc أو apple_pay.'),
         ];
     }
 }

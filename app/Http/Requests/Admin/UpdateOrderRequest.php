@@ -5,6 +5,7 @@ namespace App\Http\Requests\Admin;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use App\Models\Customer;
+use App\Models\Setting;
 
 class UpdateOrderRequest extends FormRequest
 {
@@ -38,6 +39,7 @@ class UpdateOrderRequest extends FormRequest
     public function rules(): array
     {
         $orderId = $this->route('id');
+        $minPoints = Setting::minPointsToConvert();
         
         return [
             'customer_id' => 'sometimes|nullable|integer|exists:customers,id',
@@ -63,7 +65,7 @@ class UpdateOrderRequest extends FormRequest
             'coupons_discount' => 'sometimes|nullable|numeric|min:0',
             'delivery_type' => 'sometimes|nullable|in:pickup,delivery',
             // Gateway for the payment link created when an online order is edited to a higher total.
-            'src' => 'sometimes|nullable|string|in:knet,cc',
+            'src' => 'sometimes|nullable|string|in:knet,cc,apple_pay',
             // Omit both when e.g. only cancelling; if one is sent, the other is required (same as create).
             'delivery_date' => 'nullable|date|required_with:delivery_time',
             'delivery_time' => ['nullable', 'required_with:delivery_date', 'regex:/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
@@ -97,7 +99,7 @@ class UpdateOrderRequest extends FormRequest
                 'sometimes',
                 'nullable',
                 'integer',
-                'min:10',
+                'min:' . $minPoints,
                 function ($attribute, $value, $fail) {
                     if (!$value) {
                         return; // Skip validation if value is null or 0
@@ -203,7 +205,7 @@ class UpdateOrderRequest extends FormRequest
             'items.*.quantity.integer' => 'The quantity must be a valid integer.',
             'items.*.quantity.min' => 'The quantity must be at least 1.',
             'used_points.integer' => 'The used points must be a valid integer.',
-            'used_points.min' => 'The minimum points to use is 10.',
+            'used_points.min' => 'The minimum points to use is ' . Setting::minPointsToConvert() . '.',
             'delivery_date.required_with' => 'The delivery date is required when delivery time is provided.',
             'delivery_time.required_with' => 'The delivery time is required when delivery date is provided.',
         ];

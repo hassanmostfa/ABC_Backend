@@ -63,6 +63,7 @@ class UpdateCustomerAddressRequest extends FormRequest
                 $rules['apartment_number'] = 'required|string|max:50';
                 $rules['floor'] = 'required|string|max:50';
                 $rules['street'] = 'required|string|max:255';
+                $rules['block'] = 'nullable|string|max:255';
             } elseif ($type === 'house') {
                 $rules['house'] = 'required|string|max:255';
                 $rules['street'] = 'required|string|max:255';

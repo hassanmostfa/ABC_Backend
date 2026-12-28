@@ -4,6 +4,7 @@ namespace App\Services\Points;
 
 use App\Repositories\Customers\CustomerRepositoryInterface;
 use App\Models\Setting;
+use Illuminate\Validation\ValidationException;
 
 class PointsService
 {
@@ -22,13 +23,25 @@ class PointsService
      * @param float $offerDiscount
      * @return array
      */
-    public function calculateDiscount(int $requestedPoints, float $totalAmount, float $offerDiscount): array
-    {
+    public function calculateDiscount(
+        int $requestedPoints,
+        float $totalAmount,
+        float $offerDiscount,
+        float $couponsDiscount = 0.00,
+        bool $rejectIfExceedsOrderTotal = false
+    ): array {
         if ($requestedPoints <= 0) {
             return [
                 'usedPoints' => 0,
                 'pointsDiscount' => 0.00
             ];
+        }
+
+        $minPointsToConvert = Setting::minPointsToConvert();
+        if ($requestedPoints < $minPointsToConvert) {
+            throw ValidationException::withMessages([
+                'used_points' => ["Minimum points to convert is {$minPointsToConvert}."],
+            ]);
         }
 
         // Get one point money value from settings (used for discount calculation)
@@ -41,14 +54,24 @@ class PointsService
         }
 
         // Calculate discount: points * one_point_discount
-        $requestedDiscount = $requestedPoints * $onePointDiscount;
-        
-        // Don't allow points discount to exceed the remaining amount after offer discount
-        $remainingAmount = $totalAmount - $offerDiscount;
+        $requestedDiscount = round($requestedPoints * $onePointDiscount, 3);
+
+        // Remaining order total after offer and coupon discounts.
+        $remainingAmount = max(0, round($totalAmount - $offerDiscount - $couponsDiscount, 3));
+
+        if ($rejectIfExceedsOrderTotal && $requestedDiscount > $remainingAmount) {
+            throw new \Exception(
+                'Points discount cannot exceed the order total. Points discount is '
+                . number_format($requestedDiscount, 3) . ' and order total is '
+                . number_format($remainingAmount, 3) . '.',
+                422
+            );
+        }
+
         $pointsDiscount = min($requestedDiscount, $remainingAmount);
-        
+
         // Recalculate actual points used based on capped discount
-        $usedPoints = (int)($pointsDiscount / $onePointDiscount);
+        $usedPoints = (int) ($pointsDiscount / $onePointDiscount);
 
         return [
             'usedPoints' => $usedPoints,
@@ -126,29 +149,35 @@ class PointsService
         int $oldUsedPoints,
         float $totalAmount,
         float $offerDiscount,
-        ?float $existingPointsDiscount = null
+        ?float $existingPointsDiscount = null,
+        float $couponsDiscount = 0.00
     ): array {
         $usedPoints = 0;
         $pointsDiscount = 0.00;
 
         if (isset($data['used_points'])) {
             $requestedPoints = $data['used_points'] ?? 0;
-            
-            // Refund old points to customer
+
+            // Handle new points if provided
+            if ($requestedPoints > 0) {
+                $result = $this->calculateDiscount(
+                    $requestedPoints,
+                    $totalAmount,
+                    $offerDiscount,
+                    $couponsDiscount,
+                    true
+                );
+                $usedPoints = $result['usedPoints'];
+                $pointsDiscount = $result['pointsDiscount'];
+            }
+
+            // Refund old points to customer after the new discount is accepted
             if ($oldUsedPoints > 0 && $orderCustomerId) {
                 $this->refundPoints($orderCustomerId, $oldUsedPoints);
             }
 
-            // Handle new points if provided
-            if ($requestedPoints > 0) {
-                $result = $this->calculateDiscount($requestedPoints, $totalAmount, $offerDiscount);
-                $usedPoints = $result['usedPoints'];
-                $pointsDiscount = $result['pointsDiscount'];
-                
-                // Deduct new points from customer
-                if ($orderCustomerId && $usedPoints > 0) {
-                    $this->deductPoints($orderCustomerId, $usedPoints);
-                }
+            if ($requestedPoints > 0 && $orderCustomerId && $usedPoints > 0) {
+                $this->deductPoints($orderCustomerId, $usedPoints);
             }
         } else {
             // Keep old points if not provided

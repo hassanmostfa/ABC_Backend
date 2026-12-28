@@ -2302,7 +2302,7 @@ class ErpOrderService
             return 'محفظة';
         }
 
-        if (in_array($src, ['knet', 'cc', 'credit_card'], true)) {
+        if (in_array($src, ['knet', 'cc', 'credit_card', 'apple_pay'], true)) {
             return 'إلكتروني';
         }
 

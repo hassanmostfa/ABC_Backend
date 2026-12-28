@@ -94,6 +94,7 @@ class SubscriptionPricing
         return match ($src) {
             'knet' => 'knet',
             'cc' => 'credit_card',
+            'apple_pay' => 'apple_pay',
             'wallet' => 'wallet',
             'credit_card' => 'credit_card',
             default => $src ?: null,

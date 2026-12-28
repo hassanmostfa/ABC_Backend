@@ -189,7 +189,7 @@ class OttuService
      * an extra / replacement link for an order that already had a payment session
      * (e.g. edit with higher total, regenerate link).
      *
-     * @param string|null $pgCodeOverride  Request `src` / Ottu pg_code (e.g. "cc" → credit-card live / cyber-source-nbk test, "knet" → knet). Falls back to config.
+     * @param string|null $pgCodeOverride  Request `src` / Ottu pg_code (e.g. "cc" → credit-card live / cyber-source-nbk test, "knet" → knet, "apple_pay" → configured Apple Pay pg_code). Falls back to config.
      * @param string|null $orderNoOverride Unique Ottu order_no; defaults to the local order number.
      */
     public function createPayment(
@@ -1408,7 +1408,7 @@ class OttuService
     }
 
     /**
-     * Map legacy Upayments-style `src` (cc, knet) to Ottu checkout pg_codes slug.
+     * Map legacy Upayments-style `src` (cc, knet, apple_pay) to Ottu checkout pg_codes slug.
      */
     protected function normalizeSrcToPgCode(string $raw): string
     {
@@ -1422,6 +1422,9 @@ class OttuService
             'credit_card',
             'credit-card' => $this->creditCardPgCode(),
             'knet' => 'knet',
+            'apple_pay',
+            'applepay',
+            'apple-pay' => $this->applePayPgCode(),
             default => $s,
         };
     }
@@ -1429,6 +1432,16 @@ class OttuService
     protected function creditCardPgCode(): string
     {
         return config('payments.mode') === 'live' ? 'credit-card' : 'cyber-source-nbk';
+    }
+
+    protected function applePayPgCode(): string
+    {
+        $configured = trim((string) config('services.ottu.apple_pay_pg_code', ''));
+        if ($configured !== '') {
+            return $configured;
+        }
+
+        return $this->isLiveMode() ? 'knet-test' : 'apple-pay-knet';
     }
 
     protected function isLiveMode(): bool

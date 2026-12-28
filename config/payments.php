@@ -36,6 +36,7 @@ return [
         'hmac_key' => $paymentEnv('OTTU', 'HMAC_KEY'),
         'skip_signature_verify' => (bool) $paymentEnv('OTTU', 'SKIP_SIGNATURE_VERIFY', false),
         'pg_code' => $paymentEnv('OTTU', 'PG_CODE', 'credit-card'),
+        'apple_pay_pg_code' => $paymentEnv('OTTU', 'APPLE_PAY_PG_CODE', $isLive ? 'knet-test' : 'apple-pay-knet'),
         'type' => env('OTTU_TYPE', 'payment_request'),
         'currency' => env('OTTU_CURRENCY', 'KWD'),
         'timeout' => (int) env('OTTU_TIMEOUT', 60),

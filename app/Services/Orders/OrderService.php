@@ -194,7 +194,13 @@ class OrderService
         );
 
         $requestedPoints = $data['used_points'] ?? 0;
-        $pointsResult = $this->pointsService->calculateDiscount($requestedPoints, $totalAmount, $offerDiscount);
+        $pointsResult = $this->pointsService->calculateDiscount(
+            $requestedPoints,
+            $totalAmount,
+            $offerDiscount,
+            $couponsDiscount,
+            true
+        );
         $usedPoints = $pointsResult['usedPoints'];
         $pointsDiscount = $pointsResult['pointsDiscount'];
 
@@ -634,7 +640,8 @@ class OrderService
                 $oldUsedPoints,
                 $recalculatedTotalAmount ?? $order->total_amount ?? 0,
                 $calculatedOfferDiscount ?? ($currentInvoice ? ($currentInvoice->offer_discount ?? 0.00) : 0.00),
-                $currentInvoice ? ($currentInvoice->points_discount ?? null) : null
+                $currentInvoice ? ($currentInvoice->points_discount ?? null) : null,
+                $currentInvoice ? (float) ($currentInvoice->coupons_discount ?? 0.00) : 0.00
             );
             $usedPoints = $pointsResult['usedPoints'];
             $pointsDiscount = $pointsResult['pointsDiscount'];
@@ -1756,7 +1763,7 @@ class OrderService
 
     /**
      * @param int $timeoutSeconds Timeout for payment API (default from config). Use lower value (e.g. 12) when creating order to avoid long waits.
-     * @param string|null $pgCode Ottu pg_code (e.g. cyber-source-nbk for cc, knet); null uses config fallback.
+     * @param string|null $pgCode Ottu pg_code (e.g. cyber-source-nbk for cc, knet, apple_pay); null uses config fallback.
      */
     protected function generatePaymentLink(Order $order, Invoice $invoice, float $amount, ?int $timeoutSeconds = null, ?string $pgCode = null): ?string
     {

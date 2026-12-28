@@ -131,6 +131,7 @@ class AppContentController extends BaseApiController
                 'wallet_payment_enabled' => $paymentMethods['wallet'],
                 'credit_card_payment_enabled' => $paymentMethods['credit_card'],
                 'knet_payment_enabled' => $paymentMethods['knet'],
+                'apple_pay_payment_enabled' => $paymentMethods['apple_pay'],
             ],
             'Payment methods settings retrieved successfully'
         );
@@ -162,6 +163,7 @@ class AppContentController extends BaseApiController
                 'wallet_payment_enabled' => $paymentMethods['wallet'],
                 'credit_card_payment_enabled' => $paymentMethods['credit_card'],
                 'knet_payment_enabled' => $paymentMethods['knet'],
+                'apple_pay_payment_enabled' => $paymentMethods['apple_pay'],
             ],
             'Order settings retrieved successfully'
         );

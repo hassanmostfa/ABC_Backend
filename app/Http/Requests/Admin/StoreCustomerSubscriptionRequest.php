@@ -41,10 +41,10 @@ class StoreCustomerSubscriptionRequest extends FormRequest
                 'required_unless:payment_method,wallet',
                 'nullable',
                 'string',
-                'in:knet,cc,wallet',
+                'in:knet,cc,apple_pay,wallet',
                 function ($attribute, $value, $fail) {
                     if ($this->input('payment_method') === 'online_link' && $value === 'wallet') {
-                        $fail('Payment source (src) must be knet or cc for online payment.');
+                        $fail('Payment source (src) must be knet, cc, or apple_pay for online payment.');
                     }
                 },
             ],
@@ -86,7 +86,7 @@ class StoreCustomerSubscriptionRequest extends FormRequest
             'delivery_schedule.*.date' => 'Each delivery date must be a valid date.',
             'payment_method.in' => 'Payment method must be wallet or online_link.',
             'src.required_unless' => 'Payment gateway source (src) is required for online payment.',
-            'src.in' => 'Payment gateway source must be knet, cc, or wallet.',
+            'src.in' => 'Payment gateway source must be knet, cc, apple_pay, or wallet.',
         ];
     }
 
