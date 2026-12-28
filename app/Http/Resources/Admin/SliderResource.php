@@ -20,7 +20,9 @@ class SliderResource extends JsonResource
     {
         return [
             'id' => $this->id,
-            'image' => $this->getFileUrl($this->image, 'public', 'no-image.png'),
+            'image' => $this->getFileUrl($this->imageForLocale('en'), 'public', 'no-image.png'),
+            'image_ar' => $this->getFileUrl($this->image_ar ?: $this->image, 'public', 'no-image.png'),
+            'image_en' => $this->getFileUrl($this->image_en ?: $this->image, 'public', 'no-image.png'),
             'is_published' => (bool) $this->is_published,
             'target_type' => $this->target_type,
             'target_value' => SliderTarget::present($this->resource, $request),

@@ -20,7 +20,11 @@ class WebSliderResource extends JsonResource
     {
         return [
             'id' => $this->id,
-            'image' => $this->getFileUrl($this->image, 'public', 'no-image.png'),
+            'image' => $this->getFileUrl(
+                $this->imageForLocale(\App\Models\Slider::localeFromRequest($request)),
+                'public',
+                'no-image.png'
+            ),
             'target_type' => $this->target_type,
             'target_value' => SliderTarget::present($this->resource, $request),
         ];

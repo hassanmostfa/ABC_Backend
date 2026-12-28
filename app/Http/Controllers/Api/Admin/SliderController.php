@@ -77,12 +77,7 @@ class SliderController extends BaseApiController
     public function store(SliderRequest $request): JsonResponse
     {
         $validatedData = $request->sliderAttributes();
-        
-        // Handle image upload
-        if ($request->hasFile('image')) {
-            $imagePath = $this->uploadFile($request->file('image'), Slider::$STORAGE_DIR, 'public');
-            $validatedData['image'] = $imagePath;
-        }
+        $validatedData = array_merge($validatedData, $this->storeLocalizedImages($request));
         
         $slider = $this->sliderRepository->create($validatedData);
         $transformedSlider = new SliderResource($slider);
@@ -124,22 +119,16 @@ class SliderController extends BaseApiController
             return $this->notFoundResponse('Slider not found');
         }
         
-        // Handle image upload
-        if ($request->hasFile('image')) {
-            // Delete old image if it exists
-            if ($existingSlider->image) {
-                $this->deleteFile($existingSlider->image, 'public');
-            }
-            
-            $imagePath = $this->uploadFile($request->file('image'), Slider::$STORAGE_DIR, 'public');
-            $validatedData['image'] = $imagePath;
-        }
+        $oldPaths = $this->sliderImagePaths($existingSlider);
+        $validatedData = array_merge($validatedData, $this->storeLocalizedImages($request, $existingSlider));
         
         $slider = $this->sliderRepository->update($id, $validatedData);
 
         if (!$slider) {
             return $this->notFoundResponse('Slider not found');
         }
+
+        $this->deleteUnusedSliderImages($oldPaths, $this->sliderImagePaths($slider));
 
         $transformedSlider = new SliderResource($slider);
         
@@ -194,10 +183,7 @@ class SliderController extends BaseApiController
             return $this->errorResponse('Cannot delete the last slider. At least one slider must remain.', 422);
         }
         
-        // Delete the image if it exists
-        if ($slider->image) {
-            $this->deleteFile($slider->image, 'public');
-        }
+        $this->deleteUnusedSliderImages($this->sliderImagePaths($slider), []);
         
         $deleted = $this->sliderRepository->delete($id);
 
@@ -209,6 +195,65 @@ class SliderController extends BaseApiController
         logAdminActivity('deleted', 'Slider', $id);
 
         return $this->deletedResponse('Slider deleted successfully');
+    }
+
+    /**
+     * Store Arabic/English banners. Legacy `image` fills any missing language.
+     *
+     * @return array{image?: string, image_ar?: string, image_en?: string}
+     */
+    private function storeLocalizedImages(SliderRequest $request, ?Slider $existing = null): array
+    {
+        $legacy = $request->file('image');
+        $arabicFile = $request->file('image_ar') ?: $legacy;
+        $englishFile = $request->file('image_en') ?: $legacy;
+
+        $data = [];
+
+        if ($arabicFile) {
+            $data['image_ar'] = $this->uploadFile($arabicFile, Slider::$STORAGE_DIR, 'public');
+        } elseif ($existing) {
+            $data['image_ar'] = $existing->image_ar ?: $existing->image;
+        }
+
+        if ($englishFile) {
+            $data['image_en'] = ($englishFile === $arabicFile && isset($data['image_ar']))
+                ? $data['image_ar']
+                : $this->uploadFile($englishFile, Slider::$STORAGE_DIR, 'public');
+        } elseif ($existing) {
+            $data['image_en'] = $existing->image_en ?: $existing->image;
+        }
+
+        if (isset($data['image_en']) || isset($data['image_ar'])) {
+            $data['image'] = $data['image_en'] ?? $data['image_ar'];
+        }
+
+        return $data;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function sliderImagePaths(Slider $slider): array
+    {
+        return array_values(array_unique(array_filter([
+            $slider->image,
+            $slider->image_ar,
+            $slider->image_en,
+        ])));
+    }
+
+    /**
+     * @param  array<int, string>  $oldPaths
+     * @param  array<int, string>  $keptPaths
+     */
+    private function deleteUnusedSliderImages(array $oldPaths, array $keptPaths): void
+    {
+        foreach ($oldPaths as $path) {
+            if (!in_array($path, $keptPaths, true)) {
+                $this->deleteFile($path, 'public');
+            }
+        }
     }
 }
 

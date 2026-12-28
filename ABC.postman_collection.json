@@ -5120,10 +5120,16 @@
                   "mode": "formdata",
                   "formdata": [
                     {
-                      "key": "image",
+                      "key": "image_ar",
                       "type": "file",
-                      "uuid": "f69ddcde-77ef-441e-b46a-7c2c138bcbc3",
-                      "src": "/C:/Users/CompuSoft/Downloads/login (3).jpg"
+                      "src": [],
+                      "description": "Arabic banner"
+                    },
+                    {
+                      "key": "image_en",
+                      "type": "file",
+                      "src": [],
+                      "description": "English banner"
                     },
                     {
                       "key": "target_type",
@@ -5230,10 +5236,16 @@
                   "mode": "formdata",
                   "formdata": [
                     {
-                      "key": "image",
+                      "key": "image_ar",
                       "type": "file",
-                      "uuid": "69a05bf9-48fa-4ff6-878c-bc23425885ba",
-                      "src": "/C:/Users/CompuSoft/Downloads/Rectangle 20 (1).png"
+                      "src": [],
+                      "description": "Arabic banner. Omit to keep the current Arabic banner."
+                    },
+                    {
+                      "key": "image_en",
+                      "type": "file",
+                      "src": [],
+                      "description": "English banner. Omit to keep the current English banner."
                     },
                     {
                       "key": "target_type",
@@ -10257,7 +10269,13 @@
               "name": "Get All Sliders",
               "request": {
                 "method": "GET",
-                "header": [],
+                "header": [
+                  {
+                    "key": "LANG",
+                    "value": "ar",
+                    "description": "ar or en. Response still returns a single image for that language."
+                  }
+                ],
                 "url": {
                   "raw": "{{URL}}/sliders",
                   "host": [
