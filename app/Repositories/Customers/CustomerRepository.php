@@ -60,6 +60,13 @@ class CustomerRepository implements CustomerRepositoryInterface
             });
         }
 
+        // Customers who have at least one completed referral
+        if (!empty($filters['has_referrals'])) {
+            $query->whereHas('referrals', function ($referralsQuery) {
+                $referralsQuery->where('is_completed', true);
+            });
+        }
+
         // Filter by points range
         if (isset($filters['min_points']) && is_numeric($filters['min_points'])) {
             $query->where('points', '>=', $filters['min_points']);

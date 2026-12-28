@@ -44,7 +44,7 @@ class SliderRequest extends FormRequest
      */
     public function rules(): array
     {
-        $imageRule = 'nullable|image|mimes:jpeg,png,jpg,gif|max:5120'; // 5MB max
+        $imageRule = 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:10240'; // 10MB max
         $rules = [
             'image' => $imageRule,
             'image_ar' => $imageRule,
@@ -56,9 +56,9 @@ class SliderRequest extends FormRequest
 
         // Create requires Arabic and English banners. Legacy `image` still fills both.
         if ($this->isMethod('POST') && $this->route('id') == null) {
-            $rules['image'] = 'nullable|required_without_all:image_ar,image_en|image|mimes:jpeg,png,jpg,gif|max:5120';
-            $rules['image_ar'] = 'nullable|required_without:image|image|mimes:jpeg,png,jpg,gif|max:5120';
-            $rules['image_en'] = 'nullable|required_without:image|image|mimes:jpeg,png,jpg,gif|max:5120';
+            $rules['image'] = 'nullable|required_without_all:image_ar,image_en|image|mimes:jpeg,png,jpg,gif,webp|max:10240';
+            $rules['image_ar'] = 'nullable|required_without:image|image|mimes:jpeg,png,jpg,gif,webp|max:10240';
+            $rules['image_en'] = 'nullable|required_without:image|image|mimes:jpeg,png,jpg,gif,webp|max:10240';
         }
 
         return $rules;
@@ -160,16 +160,16 @@ class SliderRequest extends FormRequest
             'image.required' => 'Image is required.',
             'image.required_without_all' => 'Upload an Arabic banner and an English banner.',
             'image.image' => 'The file must be an image.',
-            'image.mimes' => 'The image must be a file of type: jpeg, png, jpg, gif.',
-            'image.max' => 'The image must not exceed 5120 kilobytes.',
+            'image.mimes' => 'The image must be a file of type: jpeg, png, jpg, gif, webp.',
+            'image.max' => 'The image must not exceed 10 MB.',
             'image_ar.required_without' => 'The Arabic banner is required.',
             'image_ar.image' => 'The Arabic banner must be an image.',
-            'image_ar.mimes' => 'The Arabic banner must be a file of type: jpeg, png, jpg, gif.',
-            'image_ar.max' => 'The Arabic banner must not exceed 5120 kilobytes.',
+            'image_ar.mimes' => 'The Arabic banner must be a file of type: jpeg, png, jpg, gif, webp.',
+            'image_ar.max' => 'The Arabic banner must not exceed 10 MB.',
             'image_en.required_without' => 'The English banner is required.',
             'image_en.image' => 'The English banner must be an image.',
-            'image_en.mimes' => 'The English banner must be a file of type: jpeg, png, jpg, gif.',
-            'image_en.max' => 'The English banner must not exceed 5120 kilobytes.',
+            'image_en.mimes' => 'The English banner must be a file of type: jpeg, png, jpg, gif, webp.',
+            'image_en.max' => 'The English banner must not exceed 10 MB.',
             'is_published.boolean' => 'The is_published field must be true or false.',
             'target_type.in' => 'The target type must be one of: product_variant, category, subcategory, offer, subscription, external_url.',
             'target_value.required_with' => 'The target value is required when a target type is provided.',

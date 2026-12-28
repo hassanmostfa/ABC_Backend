@@ -729,10 +729,16 @@
                       "key": "has_wallet_balance",
                       "value": "1",
                       "disabled": true
+                    },
+                    {
+                      "key": "has_referrals",
+                      "value": "1",
+                      "description": "When 1, return only customers with referral_count > 0 (at least one completed referred customer).",
+                      "disabled": true
                     }
                   ]
                 },
-                "description": "Each customer includes `referral_count`: how many completed customers registered using this customer's referral code (`referred_by` = this customer)."
+                "description": "Each customer includes `referral_count`: how many completed customers registered using this customer's referral code (`referred_by` = this customer). Optional `has_referrals=1` returns only customers with `referral_count` greater than 0."
               },
               "response": []
             },
@@ -5123,13 +5129,13 @@
                       "key": "image_ar",
                       "type": "file",
                       "src": [],
-                      "description": "Arabic banner"
+                      "description": "Arabic banner. jpeg, png, jpg, gif, or webp. Max 10 MB."
                     },
                     {
                       "key": "image_en",
                       "type": "file",
                       "src": [],
-                      "description": "English banner"
+                      "description": "English banner. jpeg, png, jpg, gif, or webp. Max 10 MB."
                     },
                     {
                       "key": "target_type",
@@ -5239,13 +5245,13 @@
                       "key": "image_ar",
                       "type": "file",
                       "src": [],
-                      "description": "Arabic banner. Omit to keep the current Arabic banner."
+                      "description": "Arabic banner. jpeg, png, jpg, gif, or webp. Max 10 MB. Omit to keep the current Arabic banner."
                     },
                     {
                       "key": "image_en",
                       "type": "file",
                       "src": [],
-                      "description": "English banner. Omit to keep the current English banner."
+                      "description": "English banner. jpeg, png, jpg, gif, or webp. Max 10 MB. Omit to keep the current English banner."
                     },
                     {
                       "key": "target_type",
