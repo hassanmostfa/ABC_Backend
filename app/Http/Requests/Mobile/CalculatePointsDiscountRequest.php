@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests\Mobile;
 
+use App\Models\Customer;
 use App\Models\Setting;
+use Illuminate\Support\Facades\Auth;
 
 class CalculatePointsDiscountRequest extends MobileFormRequest
 {
@@ -14,9 +16,28 @@ class CalculatePointsDiscountRequest extends MobileFormRequest
     public function rules(): array
     {
         $minPoints = max(1, Setting::minPointsToConvert());
+        $user = Auth::guard('sanctum')->user();
+        $availablePoints = $user instanceof Customer ? (int) ($user->points ?? 0) : null;
+        $request = $this;
 
         return [
-            'points' => 'required|integer|min:' . $minPoints,
+            'points' => [
+                'required',
+                'integer',
+                'min:' . $minPoints,
+                function ($attribute, $value, $fail) use ($availablePoints, $request) {
+                    if ($availablePoints === null) {
+                        return;
+                    }
+
+                    if ((int) $value > $availablePoints) {
+                        $fail($request->msg(
+                            'The customer does not have enough points. Available: ' . $availablePoints,
+                            'العميل لا يملك نقاطاً كافية. المتاح: ' . $availablePoints
+                        ));
+                    }
+                },
+            ],
             'order_amount' => 'nullable|numeric|min:0',
             'offer_discount' => 'nullable|numeric|min:0',
         ];

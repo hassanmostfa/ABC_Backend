@@ -6084,7 +6084,7 @@
                     "discount"
                   ]
                 },
-                "description": "Returns the KD discount for a points amount. Optional order_amount caps the discount the same way as order create."
+                "description": "Returns the KD discount for a points amount. Optional order_amount caps the discount the same way as order create. For a customer token, points cannot exceed the customer's available points."
               },
               "response": []
             }
@@ -9039,7 +9039,7 @@
                     "discount"
                   ]
                 },
-                "description": "Returns the KD discount for a points amount. Optional order_amount caps the discount the same way as order create."
+                "description": "Returns the KD discount for a points amount. Optional order_amount caps the discount the same way as order create. For a customer token, points cannot exceed the customer's available points."
               },
               "response": []
             }
@@ -10623,7 +10623,7 @@
                     "discount"
                   ]
                 },
-                "description": "Returns the KD discount for a points amount. Optional order_amount caps the discount the same way as order create."
+                "description": "Returns the KD discount for a points amount. Optional order_amount caps the discount the same way as order create. For a customer token, points cannot exceed the customer's available points."
               },
               "response": []
             }
